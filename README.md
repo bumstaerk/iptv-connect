@@ -31,7 +31,7 @@ On the TV: Developer options > Wireless debugging > Pair device with pairing cod
 - `ui/`, `player/` – the screens and Media3 playback.
 
 Lists are shown from the saved copy at once and fetched again when it is over an hour old, or with
-Refresh. In the player, up and channel-up go to the next channel in the list. `StreamConnections`
+Refresh. In the player, the arrows move the way they do in the list, and channel-up goes to the next one. `StreamConnections`
 keeps to one provider connection at a time, because many accounts allow no more.
 
 Stream addresses contain the login. Don't log them, and don't put a real login in the repository.

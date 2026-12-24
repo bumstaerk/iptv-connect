@@ -105,8 +105,9 @@ fun PlayerScreen(
             // Switching works on the error screen too, so this comes before its buttons.
             .onPreviewKeyEvent {
                 val step = when (it.key) {
-                    Key.ChannelUp, Key.DirectionUp -> 1
-                    Key.ChannelDown, Key.DirectionDown -> -1
+                    // The arrows move the way they do in the list; channel up means a higher number.
+                    Key.DirectionDown, Key.ChannelUp -> 1
+                    Key.DirectionUp, Key.ChannelDown -> -1
                     else -> return@onPreviewKeyEvent false
                 }
                 if (it.type == KeyEventType.KeyDown) onSwitch(step)

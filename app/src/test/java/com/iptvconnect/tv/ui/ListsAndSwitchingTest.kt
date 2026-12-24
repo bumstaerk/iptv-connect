@@ -120,14 +120,14 @@ class ListsAndSwitchingTest : ScreenTest() {
         val playing = { model.state.value.channel?.name }
         press(Key.ChannelUp)
         assertEquals("News 2", playing())
-        press(Key.DirectionUp)
+        press(Key.DirectionDown)
         assertEquals("News 3", playing())
         screen.onNodeWithText("News 3").assertIsDisplayed()
         screen.onNodeWithText("103").assertIsDisplayed()
         // The made-up channels have no address, so each ends on the error screen.
         waitFor("error screen") { shows("no address to play") }
         focusIsOn("Try again")
-        press(Key.DirectionDown)
+        press(Key.DirectionUp)
         assertEquals("News 2", playing())
         press(Key.ChannelDown)
         press(Key.ChannelDown)
