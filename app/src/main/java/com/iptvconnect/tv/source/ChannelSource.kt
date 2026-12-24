@@ -21,7 +21,13 @@ interface ChannelSource {
 /** Ids are unique within one list and mean something only to the source that made them. */
 data class Category(val id: String, val name: String)
 
-data class Channel(val id: String, val name: String)
+/** [number] and [logo], a web address, are missing when the source doesn't give a usable one. */
+data class Channel(
+    val id: String,
+    val name: String,
+    val number: Int? = null,
+    val logo: String? = null,
+)
 
 enum class StreamType { MpegTs, Hls }
 

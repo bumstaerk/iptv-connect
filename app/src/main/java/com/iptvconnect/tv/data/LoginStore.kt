@@ -7,6 +7,7 @@ import com.iptvconnect.tv.xtream.XtreamLogin
 interface LoginStore {
     fun load(): XtreamLogin?
     fun save(login: XtreamLogin)
+    fun clear()
 }
 
 /** Kept in the app's private storage, which the manifest excludes from backup and transfer. */
@@ -25,4 +26,6 @@ class PrivateLoginStore(context: Context) : LoginStore {
         putString("username", login.username)
         putString("password", login.password)
     }
+
+    override fun clear() = preferences.edit { clear() }
 }

@@ -23,7 +23,7 @@ class XtreamParserTest {
             {"category_id":2,"category_name":"Sport"}]"""
         assertEquals(listOf(Category("1", "News"), Category("2", "Sport")), categories(json))
         assertEquals(
-            listOf(Channel("10", "One"), Channel("11", "Two")),
+            listOf(Channel("10", "One", 1), Channel("11", "Two")),
             channels("""[{"stream_id":10,"name":"One","num":"1"},{"stream_id":"11","name":"Two"}]"""),
         )
     }
@@ -40,6 +40,22 @@ class XtreamParserTest {
                 Channel("3", "Three"), Channel("4", "123"),
             ),
             channels(json),
+        )
+    }
+
+    @Test
+    fun `numbers and logos are used only when they make sense`() {
+        val json = """[{"stream_id":1,"num":7,"stream_icon":"http://img.example/a.png"},
+            {"stream_id":2,"num":"8","stream_icon":" HTTPS://img.example/b.png "},
+            {"stream_id":3,"num":0,"stream_icon":""},
+            {"stream_id":4,"num":"x","stream_icon":"data:image/png;base64,AAAA"},
+            {"stream_id":5,"num":null,"stream_icon":null},
+            {"stream_id":6,"num":[],"stream_icon":"n/a"}]"""
+        val found = channels(json)
+        assertEquals(listOf(7, 8, null, null, null, null), found.map { it.number })
+        assertEquals(
+            listOf("http://img.example/a.png", "HTTPS://img.example/b.png", null, null, null, null),
+            found.map { it.logo },
         )
     }
 

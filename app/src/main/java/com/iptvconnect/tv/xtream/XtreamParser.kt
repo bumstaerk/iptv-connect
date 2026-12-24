@@ -46,8 +46,17 @@ object XtreamParser {
 
     fun channels(input: InputStream): List<Channel> = entries(input) { entry ->
         val id = entry.text("stream_id") ?: return@entries null
-        Channel(id, entry.text("name") ?: "Channel $id")
+        Channel(
+            id = id,
+            name = entry.text("name") ?: "Channel $id",
+            number = entry.text("num")?.toIntOrNull()?.takeIf { it > 0 },
+            logo = entry.text("stream_icon")?.takeIf(::isWebAddress),
+        )
     }.distinctBy { it.id }
+
+    // Some panels put whole images, or nonsense, in the logo field.
+    private fun isWebAddress(text: String) = text.length <= 2_000 &&
+        (text.startsWith("http://", true) || text.startsWith("https://", true))
 
     private fun checkUser(user: JsonObject) {
         val status = user.text("status")?.lowercase()

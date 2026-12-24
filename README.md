@@ -27,7 +27,11 @@ On the TV: Developer options > Wireless debugging > Pair device with pairing cod
 - `source/` – `ChannelSource`, the only thing the screens and player know about where channels come
   from. An M3U playlist would be a second implementation.
 - `xtream/` – the Xtream implementation: addresses, lenient parsing, requests.
-- `data/` – the saved login, in private storage and excluded from backup.
+- `data/` – the saved login and channel lists, in private storage and excluded from backup.
 - `ui/`, `player/` – the screens and Media3 playback.
+
+Lists are shown from the saved copy at once and fetched again when it is over an hour old, or with
+Refresh. In the player, up and channel-up go to the next channel in the list. `StreamConnections`
+keeps to one provider connection at a time, because many accounts allow no more.
 
 Stream addresses contain the login. Don't log them, and don't put a real login in the repository.
