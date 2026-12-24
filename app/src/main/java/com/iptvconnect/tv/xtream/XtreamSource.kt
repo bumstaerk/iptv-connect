@@ -1,8 +1,11 @@
 package com.iptvconnect.tv.xtream
 
 import com.iptvconnect.tv.source.Category
-import com.iptvconnect.tv.source.Channel
 import com.iptvconnect.tv.source.ChannelSource
+import com.iptvconnect.tv.source.Details
+import com.iptvconnect.tv.source.Item
+import com.iptvconnect.tv.source.Kind
+import com.iptvconnect.tv.source.Section
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.SourceException.Reason
 import com.iptvconnect.tv.source.Stream
@@ -28,16 +31,50 @@ class XtreamSource(login: XtreamLogin, private val http: OkHttpClient = defaultH
 
     override suspend fun connect() = get(urls.account(), XtreamParser::checkAccount)
 
-    override suspend fun categories(): List<Category> =
-        get(urls.categories(), XtreamParser::categories).filter { it.id != ALL.id } + ALL
+    override val sections = listOf(Section.Live, Section.Films, Section.Shows)
 
-    override suspend fun channels(category: Category): List<Channel> =
-        get(urls.channels(category.id.takeIf { it != ALL.id }), XtreamParser::channels)
+    override suspend fun categories(section: Section): List<Category> {
+        val all = Category(
+            ALL,
+            when (section) {
+                Section.Live -> "All channels"
+                Section.Films -> "All films"
+                Section.Shows -> "All TV shows"
+            },
+        )
+        return get(urls.categories(section), XtreamParser::categories).filter { it.id != ALL } + all
+    }
 
-    // Raw MPEG-TS starts faster and is always offered; HLS is the fallback.
-    override suspend fun streams(channel: Channel): List<Stream> =
-        listOf(StreamType.MpegTs, StreamType.Hls)
-            .map { Stream(urls.live(channel.id, it).toString(), it) }
+    override suspend fun items(section: Section, category: Category): List<Item> = get(
+        urls.items(section, category.id.takeIf { it != ALL }),
+        when (section) {
+            Section.Live -> XtreamParser::channels
+            Section.Films -> XtreamParser::films
+            Section.Shows -> XtreamParser::shows
+        },
+    )
+
+    override suspend fun details(item: Item): Details = when (item.kind) {
+        Kind.Film -> get(urls.film(item.id), XtreamParser::details)
+        Kind.Show -> get(urls.show(item.id), XtreamParser::details)
+        Kind.Channel, Kind.Episode -> Details()
+    }
+
+    override suspend fun streams(item: Item): List<Stream> {
+        val format = item.format ?: "mp4"
+        return when (item.kind) {
+            // Raw MPEG-TS starts faster and is always offered; HLS is the fallback.
+            Kind.Channel -> listOf(
+                Stream(urls.liveStream(item.id, "ts").toString(), StreamType.MpegTs),
+                Stream(urls.liveStream(item.id, "m3u8").toString(), StreamType.Hls),
+            )
+            Kind.Film ->
+                listOf(Stream(urls.filmStream(item.id, format).toString(), StreamType.File))
+            Kind.Episode ->
+                listOf(Stream(urls.episodeStream(item.id, format).toString(), StreamType.File))
+            Kind.Show -> emptyList()
+        }
+    }
 
     private suspend fun <T> get(url: HttpUrl, parse: (InputStream) -> T): T =
         suspendCancellableCoroutine { continuation ->
@@ -88,7 +125,7 @@ class XtreamSource(login: XtreamLogin, private val http: OkHttpClient = defaultH
     companion object {
         const val USER_AGENT = "IPTVConnect/0.1"
 
-        private val ALL = Category("all", "All channels")
+        private const val ALL = "all"
 
         private val defaultHttp by lazy {
             OkHttpClient.Builder()

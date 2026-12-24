@@ -1,15 +1,20 @@
 package com.iptvconnect.tv.xtream
 
 import com.iptvconnect.tv.source.Category
-import com.iptvconnect.tv.source.Channel
+import com.iptvconnect.tv.source.Details
+import com.iptvconnect.tv.source.Item
+import com.iptvconnect.tv.source.Kind
+import com.iptvconnect.tv.source.Season
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.SourceException.Reason
 import java.io.BufferedInputStream
 import java.io.InputStream
+import java.util.Locale
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -29,6 +34,8 @@ object XtreamParser {
         ignoreUnknownKeys = true
     }
 
+    private val YEAR = Regex("(19|20)\\d\\d")
+    private val FORMAT = Regex("[a-z0-9]{1,5}")
     private val INACTIVE = setOf("expired", "banned", "disabled")
 
     /** Throws unless the answer describes a usable account. */
@@ -44,15 +51,116 @@ object XtreamParser {
         Category(id, entry.text("category_name") ?: "Category $id")
     }.distinctBy { it.id }
 
-    fun channels(input: InputStream): List<Channel> = entries(input) { entry ->
+    fun channels(input: InputStream): List<Item> = entries(input) { entry ->
         val id = entry.text("stream_id") ?: return@entries null
-        Channel(
+        Item(
             id = id,
             name = entry.text("name") ?: "Channel $id",
-            number = entry.text("num")?.toIntOrNull()?.takeIf { it > 0 },
-            logo = entry.text("stream_icon")?.takeIf(::isWebAddress),
+            number = entry.number("num"),
+            picture = entry.picture("stream_icon"),
         )
     }.distinctBy { it.id }
+
+    fun films(input: InputStream): List<Item> = entries(input) { entry ->
+        val id = entry.text("stream_id") ?: return@entries null
+        Item(
+            id = id,
+            name = entry.text("name") ?: "Film $id",
+            picture = entry.picture("stream_icon", "cover"),
+            kind = Kind.Film,
+            format = entry.format(),
+        )
+    }.distinctBy { it.id }
+
+    fun shows(input: InputStream): List<Item> = entries(input) { entry ->
+        val id = entry.text("series_id") ?: return@entries null
+        Item(
+            id = id,
+            name = entry.text("name") ?: "Show $id",
+            picture = entry.picture("cover", "stream_icon"),
+            kind = Kind.Show,
+        )
+    }.distinctBy { it.id }
+
+    /** Reads get_vod_info and get_series_info; anything missing is simply left out. */
+    fun details(input: InputStream): Details = decoding {
+        val root = json.decodeFromStream<JsonElement>(skipByteOrderMark(input)) as? JsonObject
+            ?: throw SourceException(Reason.UnexpectedResponse)
+        (root["user_info"] as? JsonObject)?.let { checkUser(it) }
+        // Panels answer with an empty array when they know nothing.
+        val info = root["info"] as? JsonObject ?: JsonObject(emptyMap())
+        Details(
+            plot = info.text("plot") ?: info.text("description"),
+            year = listOf("releasedate", "releaseDate", "release_date", "year")
+                .firstNotNullOfOrNull { info.text(it)?.let(YEAR::find)?.value },
+            minutes = info.minutes(),
+            rating = info.text("rating")?.toDoubleOrNull()?.takeIf { it > 0 }
+                ?.let { String.format(Locale.ROOT, "%.1f", it) },
+            genre = info.text("genre"),
+            seasons = seasons(root["episodes"]),
+        )
+    }
+
+    /** Episodes come keyed by season, as a list of seasons, or as one long list. */
+    private fun seasons(episodes: JsonElement?): List<Season> {
+        val found = mutableListOf<Pair<Int, Item>>()
+        fun collect(element: JsonElement?, season: Int) {
+            when (element) {
+                is JsonArray -> element.forEach { collect(it, season) }
+                is JsonObject -> {
+                    val item = episode(element)
+                    if (item != null) found += (element.season() ?: season) to item
+                    else element.forEach { (key, value) ->
+                        if (value !is JsonPrimitive) collect(value, key.toIntOrNull() ?: season)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        when (episodes) {
+            is JsonArray -> episodes.forEachIndexed { index, it -> collect(it, index + 1) }
+            else -> collect(episodes, 1)
+        }
+        return found.distinctBy { it.second.id }
+            .groupBy({ it.first }, { it.second })
+            .toSortedMap()
+            .map { (number, list) ->
+                Season(number, list.sortedBy { it.number ?: Int.MAX_VALUE })
+            }
+    }
+
+    private fun episode(entry: JsonObject): Item? {
+        val id = entry.text("id") ?: return null
+        val number = entry.number("episode_num")
+        val info = entry["info"] as? JsonObject
+        return Item(
+            id = id,
+            name = entry.text("title") ?: "Episode ${number ?: id}",
+            number = number,
+            picture = info?.picture("movie_image", "cover_big"),
+            kind = Kind.Episode,
+            format = entry.format(),
+        )
+    }
+
+    private fun JsonObject.season() = text("season")?.toIntOrNull()?.takeIf { it >= 0 }
+
+    private fun JsonObject.minutes(): Int? {
+        text("duration_secs")?.toDoubleOrNull()?.takeIf { it >= 60 }
+            ?.let { return (it / 60).toInt() }
+        val clock = text("duration")?.split(":")?.map { it.trim().toIntOrNull() ?: return null }
+        if (clock?.size == 3) return (clock[0] * 60 + clock[1]).takeIf { it > 0 }
+        return (text("episode_run_time") ?: text("runtime"))?.toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    private fun JsonObject.number(key: String) = text(key)?.toIntOrNull()?.takeIf { it > 0 }
+
+    private fun JsonObject.picture(vararg keys: String) =
+        keys.firstNotNullOfOrNull { key -> text(key)?.takeIf(::isWebAddress) }
+
+    /** Ends up in an address, so only something that looks like a file extension will do. */
+    private fun JsonObject.format() =
+        text("container_extension")?.removePrefix(".")?.lowercase()?.takeIf(FORMAT::matches)
 
     // Some panels put whole images, or nonsense, in the logo field.
     private fun isWebAddress(text: String) = text.length <= 2_000 &&

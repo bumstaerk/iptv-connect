@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.iptvconnect.tv.data.DiskChannelCache
 import com.iptvconnect.tv.data.PrivateLoginStore
+import com.iptvconnect.tv.data.PrivateProgressStore
 import com.iptvconnect.tv.ui.App
 import com.iptvconnect.tv.xtream.XtreamSource
 import java.io.File
@@ -20,7 +21,8 @@ class MainActivity : ComponentActivity() {
             initializer {
                 AppViewModel(
                     store = PrivateLoginStore(applicationContext),
-                    openCache = { DiskChannelCache(File(noBackupFilesDir, "channels")) },
+                    progress = PrivateProgressStore(applicationContext),
+                    openCache = { DiskChannelCache(File(noBackupFilesDir, "lists")) },
                     createSource = ::XtreamSource,
                 )
             }
@@ -29,6 +31,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Where version 0.2 kept its lists.
+        File(noBackupFilesDir, "channels").deleteRecursively()
         enableEdgeToEdge()
         setContent { App(model) }
     }

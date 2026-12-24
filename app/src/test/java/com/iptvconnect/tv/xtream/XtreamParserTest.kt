@@ -1,7 +1,9 @@
 package com.iptvconnect.tv.xtream
 
 import com.iptvconnect.tv.source.Category
-import com.iptvconnect.tv.source.Channel
+import com.iptvconnect.tv.source.Details
+import com.iptvconnect.tv.source.Item
+import com.iptvconnect.tv.source.Kind
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.SourceException.Reason
 import org.junit.Assert.assertEquals
@@ -23,7 +25,7 @@ class XtreamParserTest {
             {"category_id":2,"category_name":"Sport"}]"""
         assertEquals(listOf(Category("1", "News"), Category("2", "Sport")), categories(json))
         assertEquals(
-            listOf(Channel("10", "One", 1), Channel("11", "Two")),
+            listOf(Item("10", "One", 1), Item("11", "Two")),
             channels("""[{"stream_id":10,"name":"One","num":"1"},{"stream_id":"11","name":"Two"}]"""),
         )
     }
@@ -36,8 +38,8 @@ class XtreamParserTest {
             {"stream_id":3,"name":"Again"}, {"stream_id":4,"name":123}]"""
         assertEquals(
             listOf(
-                Channel("1", "Channel 1"), Channel("2", "Channel 2"),
-                Channel("3", "Three"), Channel("4", "123"),
+                Item("1", "Channel 1"), Item("2", "Channel 2"),
+                Item("3", "Three"), Item("4", "123"),
             ),
             channels(json),
         )
@@ -55,14 +57,14 @@ class XtreamParserTest {
         assertEquals(listOf(7, 8, null, null, null, null), found.map { it.number })
         assertEquals(
             listOf("http://img.example/a.png", "HTTPS://img.example/b.png", null, null, null, null),
-            found.map { it.logo },
+            found.map { it.picture },
         )
     }
 
     @Test
     fun `a list may arrive as an object`() {
         val json = """{"0":{"stream_id":1,"name":"A"},"5":{"stream_id":2,"name":"B"}}"""
-        assertEquals(listOf(Channel("1", "A"), Channel("2", "B")), channels(json))
+        assertEquals(listOf(Item("1", "A"), Item("2", "B")), channels(json))
     }
 
     @Test
@@ -75,7 +77,7 @@ class XtreamParserTest {
     @Test
     fun `text outside ascii and a byte order mark are fine`() {
         assertEquals(
-            listOf(Channel("1", "Ærø TV æøå")),
+            listOf(Item("1", "Ærø TV æøå")),
             channels("\uFEFF[{\"stream_id\":1,\"name\":\"Ærø TV \\u00e6øå\"}]"),
         )
     }
@@ -120,5 +122,78 @@ class XtreamParserTest {
     fun `reads a very long list`() {
         val json = (1..50_000).joinToString(",", "[", "]") { """{"stream_id":$it,"name":"C$it"}""" }
         assertEquals(50_000, channels(json).size)
+    }
+
+    private fun details(json: String) = XtreamParser.details(json.byteInputStream())
+
+    @Test
+    fun `films and shows keep their own ids, posters and file types`() {
+        val films = XtreamParser.films(
+            """[{"stream_id":"5","name":"A","stream_icon":"http://img.example/a.jpg",
+                "container_extension":"MKV","num":9},
+                {"stream_id":6,"name":"B","container_extension":"../x"},
+                {"series_id":7,"name":"Not a film"}]""".byteInputStream(),
+        )
+        assertEquals(
+            listOf(
+                Item("5", "A", null, "http://img.example/a.jpg", Kind.Film, "mkv"),
+                Item("6", "B", kind = Kind.Film),
+            ),
+            films,
+        )
+        val shows = XtreamParser.shows(
+            """[{"series_id":7,"name":"C","cover":"https://img.example/c.jpg"}]""".byteInputStream(),
+        )
+        assertEquals(listOf(Item("7", "C", null, "https://img.example/c.jpg", Kind.Show)), shows)
+    }
+
+    @Test
+    fun `film details in their many forms`() {
+        assertEquals(
+            Details("Plot", "1999", 105, "7.5", "Drama"),
+            details(
+                """{"info":{"plot":"Plot","releasedate":"1999-03-01","duration_secs":"6300",
+                "rating":7.54,"genre":"Drama"},"movie_data":{"stream_id":1}}""",
+            ),
+        )
+        assertEquals(
+            Details("Text", "2004", 62),
+            details("""{"info":{"description":"Text","releaseDate":"1 May 2004","rating":"0",
+                "duration":"01:02:03"}}"""),
+        )
+        assertEquals(Details(minutes = 45), details("""{"info":{"episode_run_time":"45","plot":""}}"""))
+        listOf("""{"info":[],"movie_data":[]}""", """{"info":null}""", "{}")
+            .forEach { assertEquals(it, Details(), details(it)) }
+        assertEquals(Reason.UnexpectedResponse, reasonOf { details("[]") })
+    }
+
+    @Test
+    fun `episodes keyed by season, as lists of seasons, or as one list`() {
+        val keyed = details(
+            """{"info":{"plot":"P"},"seasons":[],"episodes":{
+            "10":[{"id":"101","episode_num":1,"title":"Ten one"}],
+            "2":[{"id":22,"episode_num":"2","title":"Two two","container_extension":"mp4",
+                  "season":2,"info":{"movie_image":"http://img.example/22.jpg"}},
+                 {"id":21,"episode_num":1,"title":"","info":[]}, null, {"title":"No id"}]}}""",
+        ).seasons
+        assertEquals(listOf(2, 10), keyed.map { it.number })
+        assertEquals(
+            listOf(
+                Item("21", "Episode 1", 1, kind = Kind.Episode),
+                Item("22", "Two two", 2, "http://img.example/22.jpg", Kind.Episode, "mp4"),
+            ),
+            keyed[0].episodes,
+        )
+        val lists = details(
+            """{"episodes":[[{"id":1,"episode_num":1}],[{"id":2,"episode_num":1}]]}""",
+        ).seasons
+        assertEquals(listOf(1 to "1", 2 to "2"), lists.map { it.number to it.episodes.single().id })
+        val flat = details(
+            """{"episodes":[{"id":1,"season":"1"},{"id":2,"season":2},{"id":3,"season":1}]}""",
+        ).seasons
+        assertEquals(listOf(listOf("1", "3"), listOf("2")), flat.map { s -> s.episodes.map { it.id } })
+        listOf("[]", "{}", "null", "\"\"").forEach {
+            assertTrue(it, details("""{"episodes":$it}""").seasons.isEmpty())
+        }
     }
 }

@@ -20,7 +20,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -30,40 +33,67 @@ import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import com.iptvconnect.tv.source.Channel
+import coil3.request.allowRgb565
+import com.iptvconnect.tv.source.Item
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** The channel's logo, or its initials while there is none to show. Always the same size. */
 @Composable
-fun ChannelLogo(channel: Channel, modifier: Modifier = Modifier, width: Dp = 64.dp) {
-    var loaded by remember(channel.logo) { mutableStateOf(false) }
+fun ChannelLogo(channel: Item, modifier: Modifier = Modifier, width: Dp = 64.dp) = Picture(
+    url = channel.picture,
+    fallback = initials(channel.name),
+    fallbackSize = (width.value / 4).sp,
+    scale = ContentScale.Fit,
+    modifier = modifier.size(width, width * 0.625f).clip(RoundedCornerShape(6.dp)),
+    padding = 4.dp,
+)
+
+/** The poster, or the title while there is none to show. The size comes from [modifier]. */
+@Composable
+fun Poster(item: Item, modifier: Modifier) = Picture(
+    url = item.picture,
+    fallback = item.name,
+    fallbackSize = 14.sp,
+    scale = ContentScale.Crop,
+    modifier = modifier,
+)
+
+@Composable
+private fun Picture(
+    url: String?,
+    fallback: String,
+    fallbackSize: TextUnit,
+    scale: ContentScale,
+    modifier: Modifier,
+    padding: Dp = 0.dp,
+) {
+    var loaded by remember(url) { mutableStateOf(false) }
     Box(
         // Mid grey, because logos are drawn for light and for dark backgrounds.
-        modifier
-            .size(width, width * 0.625f)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xFF4A5662))
-            .clearAndSetSemantics { },
+        modifier.background(Color(0xFF4A5662)).clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
         if (!loaded) {
             Text(
-                initials(channel.name),
+                fallback,
+                Modifier.padding(6.dp),
                 color = Color.White,
-                fontSize = (width.value / 4).sp,
+                fontSize = fallbackSize,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 5,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        if (channel.logo != null) {
+        if (url != null) {
             AsyncImage(
-                model = channel.logo,
+                model = url,
                 contentDescription = null,
-                imageLoader = Logos.loader(LocalContext.current),
+                imageLoader = Pictures.loader(LocalContext.current),
                 onSuccess = { loaded = true },
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().padding(4.dp),
+                contentScale = scale,
+                modifier = Modifier.fillMaxSize().padding(padding),
             )
         }
     }
@@ -79,17 +109,19 @@ fun initials(name: String): String {
     }.uppercase()
 }
 
-object Logos {
+object Pictures {
     private var loader: ImageLoader? = null
 
     @Synchronized
     fun loader(context: Context): ImageLoader = loader ?: ImageLoader.Builder(context.applicationContext)
         .components { add(OkHttpNetworkFetcherFactory()) }
+        // Half the memory for pictures without transparency, on a device that has little.
+        .allowRgb565(true)
         .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.15).build() }
         .diskCache {
             DiskCache.Builder()
                 .directory(context.applicationContext.cacheDir.resolve("logos"))
-                .maxSizeBytes(64L * 1024 * 1024)
+                .maxSizeBytes(128L * 1024 * 1024)
                 .build()
         }
         .build()

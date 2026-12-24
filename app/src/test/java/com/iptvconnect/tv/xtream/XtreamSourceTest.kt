@@ -1,7 +1,8 @@
 package com.iptvconnect.tv.xtream
 
 import com.iptvconnect.tv.source.Category
-import com.iptvconnect.tv.source.Channel
+import com.iptvconnect.tv.source.Item
+import com.iptvconnect.tv.source.Section
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.SourceException.Reason
 import com.iptvconnect.tv.source.StreamType
@@ -14,6 +15,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
@@ -55,12 +57,12 @@ class XtreamSourceTest {
         answer("""[{"stream_id":42,"name":"Channel One","category_id":"3"}]""")
 
         source.connect()
-        val categories = source.categories()
-        val channels = source.channels(categories.first())
+        val categories = source.categories(Section.Live)
+        val channels = source.items(Section.Live, categories.first())
         val streams = source.streams(channels.single())
 
         assertEquals(listOf("News", "All channels"), categories.map { it.name })
-        assertEquals(listOf(Channel("42", "Channel One")), channels)
+        assertEquals(listOf(Item("42", "Channel One")), channels)
         assertEquals(listOf(StreamType.MpegTs, StreamType.Hls), streams.map { it.type })
         assertEquals(server.url("/live/demo/hidden-word/42.ts").toString(), streams[0].url)
 
@@ -76,11 +78,27 @@ class XtreamSourceTest {
     }
 
     @Test
+    fun `goes from a show to the address of an episode`() = runBlocking {
+        answer("[]")
+        answer("""[{"series_id":6,"name":"Show"}]""")
+        answer("""{"episodes":{"1":[{"id":"61","container_extension":"mkv"},{"id":"62"}]}}""")
+        val all = source.categories(Section.Shows).single()
+        val show = source.items(Section.Shows, all).single()
+        val episodes = source.details(show).seasons.single().episodes
+        val streams = episodes.map { source.streams(it).single() }
+        assertEquals("All TV shows", all.name)
+        assertEquals(server.url("/series/demo/hidden-word/61.mkv").toString(), streams[0].url)
+        assertEquals(server.url("/series/demo/hidden-word/62.mp4").toString(), streams[1].url)
+        assertEquals(StreamType.File, streams[0].type)
+        assertTrue(source.streams(show).isEmpty())
+    }
+
+    @Test
     fun `all channels asks without a category`() = runBlocking {
         answer("[]")
         answer("[]")
-        val all: Category = source.categories().single()
-        source.channels(all)
+        val all: Category = source.categories(Section.Live).single()
+        source.items(Section.Live, all)
         server.takeRequest()
         assertNull(server.takeRequest().url.queryParameter("category_id"))
     }
@@ -90,7 +108,7 @@ class XtreamSourceTest {
         answer("", 401)
         assertEquals(Reason.LoginRejected, failure { source.connect() }.reason)
         answer("", 503)
-        val error = failure { source.categories() }
+        val error = failure { source.categories(Section.Live) }
         assertEquals(Reason.ServerError, error.reason)
         assertEquals(503, error.httpStatus)
     }

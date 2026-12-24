@@ -1,7 +1,7 @@
 # IPTV Connect
 
-A personal IPTV app for Google TV. Log in with an Xtream account, pick a category, watch a live
-channel full screen. It is sideloaded with adb, not published.
+A personal IPTV app for Google TV. Log in with an Xtream account and watch live channels, films and
+TV shows. It is sideloaded with adb, not published.
 
 ## Build
 
@@ -25,13 +25,17 @@ On the TV: Developer options > Wireless debugging > Pair device with pairing cod
 ## Layout
 
 - `source/` – `ChannelSource`, the only thing the screens and player know about where channels come
-  from. An M3U playlist would be a second implementation.
+  from. An M3U playlist would be a second implementation; a source says which sections it has.
 - `xtream/` – the Xtream implementation: addresses, lenient parsing, requests.
-- `data/` – the saved login and channel lists, in private storage and excluded from backup.
+- `data/` – the saved login, lists and watch progress, in private storage and excluded from backup.
 - `ui/`, `player/` – the screens and Media3 playback.
 
 Lists are shown from the saved copy at once and fetched again when it is over an hour old, or with
 Refresh. In the player, the arrows move the way they do in the list, and channel-up goes to the next one. `StreamConnections`
 keeps to one provider connection at a time, because many accounts allow no more.
+
+While a film or episode plays: OK pauses, left and right skip (faster when held), up or down opens
+the menu with next episode, audio, subtitles and start over. Formats are left to the TV's own
+decoders; when it has none, the player names the format.
 
 Stream addresses contain the login. Don't log them, and don't put a real login in the repository.

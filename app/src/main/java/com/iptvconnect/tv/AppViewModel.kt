@@ -4,10 +4,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.iptvconnect.tv.data.ChannelCache
 import com.iptvconnect.tv.data.LoginStore
+import com.iptvconnect.tv.data.Progress
+import com.iptvconnect.tv.data.ProgressStore
 import com.iptvconnect.tv.data.Saved
 import com.iptvconnect.tv.source.Category
-import com.iptvconnect.tv.source.Channel
 import com.iptvconnect.tv.source.ChannelSource
+import com.iptvconnect.tv.source.Details
+import com.iptvconnect.tv.source.Item
+import com.iptvconnect.tv.source.Kind
+import com.iptvconnect.tv.source.Season
+import com.iptvconnect.tv.source.Section
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.Stream
 import com.iptvconnect.tv.xtream.XtreamLogin
@@ -36,24 +42,45 @@ sealed interface Refresh {
     data class Failed(val error: SourceException) : Refresh
 }
 
-enum class Screen { Login, Browse, Account, Player }
+enum class Screen { Login, Browse, Account, Details, Player }
+
+/** Categories and what is in the open one. Seasons and episodes have the same shape. */
+data class Browse(
+    val categories: Load<List<Category>> = Load.Idle,
+    val categoriesRefresh: Refresh = Refresh.None,
+    val category: Category? = null,
+    val items: Load<List<Item>> = Load.Idle,
+    val itemsRefresh: Refresh = Refresh.None,
+    /** The item opened last. */
+    val item: Item? = null,
+) {
+    val list: List<Item> get() = (items as? Load.Ready)?.value.orEmpty()
+}
 
 data class AppState(
     val screen: Screen,
     val login: XtreamLogin?,
     val connecting: Boolean = false,
     val loginError: SourceException? = null,
-    val categories: Load<List<Category>> = Load.Idle,
-    val categoriesRefresh: Refresh = Refresh.None,
-    val category: Category? = null,
-    val channels: Load<List<Channel>> = Load.Idle,
-    val channelsRefresh: Refresh = Refresh.None,
-    /** The channel playing now, or the last one played. */
-    val channel: Channel? = null,
-)
+    val sections: List<Section> = emptyList(),
+    val section: Section = Section.Live,
+    val lists: Map<Section, Browse> = emptyMap(),
+    /** The film or show whose page is open. */
+    val opened: Item? = null,
+    val details: Load<Details> = Load.Idle,
+    val episodes: Browse = Browse(),
+    val playing: Item? = null,
+    /** Where to start [playing], for a film or episode. */
+    val startAt: Long = 0,
+    /** Goes up when watch progress changes, so what shows it is drawn again. */
+    val progressChanges: Int = 0,
+) {
+    val browse: Browse get() = lists[section] ?: Browse()
+}
 
 class AppViewModel(
     private val store: LoginStore,
+    private val progress: ProgressStore,
     private val openCache: () -> ChannelCache,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val createSource: (XtreamLogin) -> ChannelSource,
@@ -62,8 +89,8 @@ class AppViewModel(
     private var source: ChannelSource? = null
     private var cache: ChannelCache = openCache()
     private var connectJob: Job? = null
-    private var categoriesJob: Job? = null
-    private var channelsJob: Job? = null
+    /** One request per list at a time; a new one replaces the old. */
+    private val jobs = mutableMapOf<String, Job>()
 
     private val _state: MutableStateFlow<AppState>
     val state: StateFlow<AppState>
@@ -78,7 +105,11 @@ class AppViewModel(
             }
         }
         _state = MutableStateFlow(
-            AppState(if (source == null) Screen.Login else Screen.Browse, saved),
+            AppState(
+                screen = if (source == null) Screen.Login else Screen.Browse,
+                login = saved,
+                sections = source?.sections.orEmpty(),
+            ),
         )
         state = _state.asStateFlow()
         if (source != null) loadCategories()
@@ -93,10 +124,10 @@ class AppViewModel(
             try {
                 val candidate = createSource(login)
                 candidate.connect()
-                forgetLists()
+                forget()
                 store.save(login)
                 source = candidate
-                _state.value = AppState(Screen.Browse, login)
+                _state.value = AppState(Screen.Browse, login, sections = candidate.sections)
                 loadCategories()
             } catch (e: SourceException) {
                 _state.update { it.copy(connecting = false, loginError = e) }
@@ -111,7 +142,7 @@ class AppViewModel(
     fun logOut() {
         connectJob?.cancel()
         store.clear()
-        forgetLists()
+        forget()
         source = null
         _state.value = AppState(Screen.Login, login = null)
     }
@@ -124,57 +155,65 @@ class AppViewModel(
         _state.update { it.copy(screen = Screen.Browse, connecting = false, loginError = null) }
     }
 
-    private fun forgetLists() {
-        categoriesJob?.cancel()
-        channelsJob?.cancel()
+    /** Lists and watch progress belong to one login. */
+    private fun forget() {
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
         cache.discard()
         cache = openCache()
+        progress.clear()
     }
 
     // ---- Lists ----
 
+    fun openSection(section: Section) {
+        _state.update { it.copy(section = section) }
+        loadCategories()
+    }
+
     fun refresh() {
         loadCategories(force = true)
-        _state.value.category?.let { loadChannels(it, force = true) }
+        _state.value.browse.category?.let { loadItems(it, force = true) }
     }
 
     fun loadCategories(force: Boolean = false) {
         val from = source ?: return
         val saved = cache
-        categoriesJob?.cancel()
-        categoriesJob = viewModelScope.launch {
+        val section = _state.value.section
+        replaceJob("$section") {
             load(
                 force = force,
-                shown = _state.value.categories,
-                read = saved::categories,
-                fetch = from::categories,
-                write = saved::save,
+                shown = browse(section).categories,
+                read = { saved.categories(section) },
+                fetch = { from.categories(section) },
+                write = { saved.save(section, it) },
             ) { list, refresh ->
-                _state.update { it.copy(categories = list, categoriesRefresh = refresh) }
+                update(section) { it.copy(categories = list, categoriesRefresh = refresh) }
             }
         }
     }
 
     fun openCategory(category: Category) {
-        if (category.id != _state.value.category?.id) {
-            _state.update { it.copy(category = category, channels = Load.Loading, channel = null) }
+        val section = _state.value.section
+        if (category.id != browse(section).category?.id) {
+            update(section) { it.copy(category = category, items = Load.Loading, item = null) }
         }
-        loadChannels(category)
+        loadItems(category)
     }
 
-    private fun loadChannels(category: Category, force: Boolean = false) {
+    private fun loadItems(category: Category, force: Boolean = false) {
         val from = source ?: return
         val saved = cache
-        channelsJob?.cancel()
-        channelsJob = viewModelScope.launch {
+        val section = _state.value.section
+        replaceJob("$section items") {
             load(
                 force = force,
-                shown = _state.value.channels,
-                read = { saved.channels(category) },
-                fetch = { from.channels(category) },
-                write = { saved.save(category, it) },
+                shown = browse(section).items,
+                read = { saved.items(section, category) },
+                fetch = { from.items(section, category) },
+                write = { saved.save(section, category, it) },
             ) { list, refresh ->
-                _state.update { it.copy(channels = list, channelsRefresh = refresh) }
+                update(section) { it.copy(items = list, itemsRefresh = refresh) }
             }
         }
     }
@@ -204,28 +243,150 @@ class AppViewModel(
         }
     }
 
+    // ---- Films and shows ----
+
+    fun open(item: Item) {
+        when (item.kind) {
+            Kind.Channel, Kind.Episode -> play(item)
+            Kind.Film, Kind.Show -> {
+                update(_state.value.section) { it.copy(item = item) }
+                _state.update {
+                    it.copy(screen = Screen.Details, opened = item, episodes = Browse())
+                }
+                loadDetails()
+            }
+        }
+    }
+
+    fun loadDetails() {
+        val from = source ?: return
+        val item = _state.value.opened ?: return
+        _state.update { it.copy(details = Load.Loading) }
+        replaceJob("details") {
+            try {
+                val details = from.details(item)
+                _state.update {
+                    it.copy(details = Load.Ready(details), episodes = whereLeftOff(details.seasons))
+                }
+            } catch (e: SourceException) {
+                _state.update { it.copy(details = Load.Failed(e)) }
+            }
+        }
+    }
+
+    fun openSeason(category: Category) = _state.update { state ->
+        val seasons = (state.details as? Load.Ready)?.value?.seasons.orEmpty()
+        val season = seasons.firstOrNull { it.category == category } ?: return@update state
+        if (category == state.episodes.category) return@update state
+        state.copy(
+            episodes = state.episodes.copy(
+                category = category, items = Load.Ready(season.episodes), item = null,
+            ),
+        )
+    }
+
+    /** Opens the season with the episode to watch next, or the first season of a new show. */
+    private fun whereLeftOff(seasons: List<Season>): Browse {
+        val all = seasons.flatMap { season -> season.episodes.map { season to it } }
+        val last = all.indexOfLast { (_, episode) -> progress.get(episode) != null }
+        val next = all.getOrNull(last)?.let { found ->
+            if (progress.get(found.second)?.watched == true) all.getOrNull(last + 1) ?: found
+            else found
+        }
+        val season = next?.first ?: seasons.firstOrNull()
+        return Browse(
+            categories = Load.Ready(seasons.map { it.category }),
+            category = season?.category,
+            items = Load.Ready(season?.episodes.orEmpty()),
+            item = next?.second,
+        )
+    }
+
+    private val Season.category
+        get() = Category("$number", if (number == 0) "Specials" else "Season $number")
+
+    fun progress(item: Item): Progress? = progress.get(item)
+
+    fun saveProgress(item: Item, position: Long, duration: Long) {
+        // Looking in for a moment doesn't count, and must not replace the real position.
+        if (duration > 0 && position >= MIN_PROGRESS_MILLIS) {
+            progress.set(item, Progress(position, duration))
+            _state.update { it.copy(progressChanges = it.progressChanges + 1) }
+        }
+    }
+
     // ---- Playing ----
 
-    fun play(channel: Channel) =
-        _state.update { it.copy(screen = Screen.Player, channel = channel) }
+    /** Films and episodes go on where they were left, unless [fromStart]. */
+    fun play(item: Item, fromStart: Boolean = false) {
+        val left = progress.get(item)?.takeIf { !fromStart && !it.watched }
+        _state.update { state ->
+            val playing = state.copy(
+                screen = Screen.Player, playing = item, startAt = left?.position ?: 0,
+            )
+            if (item.kind == Kind.Episode) {
+                playing.copy(episodes = state.episodes.copy(item = item))
+            } else {
+                playing.with(state.section) { it.copy(item = item) }
+            }
+        }
+    }
 
     /** Moves through the open list by [step], going round at the ends. */
     fun switchChannel(step: Int) = _state.update { state ->
-        val list = (state.channels as? Load.Ready)?.value.orEmpty()
+        val list = state.browse.list
         if (list.isEmpty()) return@update state
-        val current = list.indexOfFirst { it.id == state.channel?.id }
+        val current = list.indexOfFirst { it.id == state.playing?.id }
         // A refresh can drop the channel being watched; start from the top then.
-        val next = if (current < 0) 0 else (current + step).mod(list.size)
-        state.copy(channel = list[next])
+        val next = list[if (current < 0) 0 else (current + step).mod(list.size)]
+        state.copy(playing = next).with(state.section) { it.copy(item = next) }
     }
+
+    /** The episode after the one playing, also across seasons. */
+    fun nextEpisode(): Item? {
+        val state = _state.value
+        val seasons = (state.details as? Load.Ready)?.value?.seasons.orEmpty()
+        val all = seasons.flatMap { it.episodes }
+        val current = all.indexOfFirst { it.id == state.playing?.id }
+        return if (state.playing?.kind == Kind.Episode && current >= 0) all.getOrNull(current + 1)
+        else null
+    }
+
+    fun playNextEpisode() {
+        val next = nextEpisode() ?: return stopPlaying()
+        val seasons = (_state.value.details as Load.Ready).value.seasons
+        openSeason(seasons.first { next in it.episodes }.category)
+        play(next)
+    }
+
+    /** Back to the page the player was opened from. */
+    fun stopPlaying() = show(
+        if (_state.value.playing?.kind == Kind.Channel) Screen.Browse else Screen.Details,
+    )
 
     fun backToLists() = show(Screen.Browse)
 
-    suspend fun streams(channel: Channel): List<Stream> = source?.streams(channel).orEmpty()
+    suspend fun streams(item: Item): List<Stream> = source?.streams(item).orEmpty()
+
+    // ---- Helpers ----
 
     private fun show(screen: Screen) = _state.update { it.copy(screen = screen) }
 
+    private fun browse(section: Section) = _state.value.lists[section] ?: Browse()
+
+    private fun update(section: Section, change: (Browse) -> Browse) =
+        _state.update { it.with(section, change) }
+
+    private fun AppState.with(section: Section, change: (Browse) -> Browse) =
+        copy(lists = lists + (section to change(lists[section] ?: Browse())))
+
+    private fun replaceJob(name: String, block: suspend () -> Unit) {
+        jobs[name]?.cancel()
+        jobs[name] = viewModelScope.launch { block() }
+    }
+
     private companion object {
         const val FRESH_MILLIS = 60 * 60 * 1000L
+        const val MIN_PROGRESS_MILLIS = 30_000L
     }
 }

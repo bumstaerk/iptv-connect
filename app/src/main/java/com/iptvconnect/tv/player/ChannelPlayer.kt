@@ -11,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -32,18 +33,32 @@ sealed interface PlayerStatus {
     data class Failed(val message: String) : PlayerStatus
 }
 
-/** Plays one live channel at a time and says how it is going. Use from the main thread. */
+/**
+ * Plays one channel, film or episode at a time and says how it is going. Use from the main thread.
+ *
+ * [onEnded] is for films and episodes, which are supposed to end. With it, a file whose picture
+ * this TV can't decode is reported too, rather than playing on without one.
+ */
 @OptIn(UnstableApi::class)
 class ChannelPlayer(
     private val context: Context,
     private val connections: StreamConnections = StreamConnections(),
+    private val onEnded: (() -> Unit)? = null,
 ) {
     val player: ExoPlayer
 
     var status by mutableStateOf<PlayerStatus>(PlayerStatus.Loading)
         private set
 
+    /** False while paused, by the viewer or by another app that took the sound. */
+    var playWhenReady by mutableStateOf(true)
+        private set
+
+    var tracks by mutableStateOf(Tracks.EMPTY)
+        private set
+
     private var streams = emptyList<Stream>()
+    private var startAt = 0L
     private var index = 0
     private var started = false
     private var firstError: PlaybackException? = null
@@ -75,9 +90,10 @@ class ChannelPlayer(
         status = PlayerStatus.Loading
     }
 
-    /** Plays the first of [streams] that works. */
-    fun play(streams: List<Stream>) {
+    /** Plays the first of [streams] that works, from [startAt] milliseconds for a file. */
+    fun play(streams: List<Stream>, startAt: Long = 0) {
         stop()
+        this.startAt = startAt
         this.streams = streams
         index = 0
         started = false
@@ -100,13 +116,30 @@ class ChannelPlayer(
             .setUserAgent(XtreamSource.USER_AGENT)
         val media = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http), extractors)
             .setLoadErrorHandlingPolicy(GiveUpWhenRefused)
-        player.setMediaSource(media.createMediaSource(streams[index].toMediaItem()))
+        val source = media.createMediaSource(streams[index].toMediaItem())
+        if (startAt > 0) player.setMediaSource(source, startAt) else player.setMediaSource(source)
+        status = PlayerStatus.Loading
         player.prepare()
         player.play()
     }
 
     private inner class Events : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            this@ChannelPlayer.playWhenReady = playWhenReady
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            this@ChannelPlayer.tracks = tracks
+            if (onEnded == null) return
+            tracks.unplayable(C.TRACK_TYPE_VIDEO)?.let {
+                fail("This TV can't play this video format ($it).")
+                player.stop()
+            }
+        }
+
         override fun onPlaybackStateChanged(state: Int) {
+            // News from before the failure can still come in after it.
+            if (status is PlayerStatus.Failed) return
             when (state) {
                 Player.STATE_READY -> {
                     started = true
@@ -115,7 +148,9 @@ class ChannelPlayer(
                 Player.STATE_BUFFERING -> status = PlayerStatus.Loading
                 // Clearing the player also counts as "ended", with nothing in it.
                 Player.STATE_ENDED ->
-                    if (player.mediaItemCount > 0) fail("The provider ended the stream.")
+                    if (player.mediaItemCount > 0) {
+                        onEnded?.invoke() ?: fail("The provider ended the stream.")
+                    }
                 else -> Unit
             }
         }
@@ -156,6 +191,8 @@ private fun Stream.toMediaItem() = MediaItem.Builder()
         when (type) {
             StreamType.MpegTs -> MimeTypes.VIDEO_MP2T
             StreamType.Hls -> MimeTypes.APPLICATION_M3U8
+            // The file extension is often wrong, so let the player look inside.
+            StreamType.File -> null
         },
     )
     .build()

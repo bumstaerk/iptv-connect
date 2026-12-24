@@ -40,7 +40,7 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
-import com.iptvconnect.tv.source.Channel
+import com.iptvconnect.tv.source.Item
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.Stream
 import com.iptvconnect.tv.ui.ChannelLogo
@@ -52,8 +52,8 @@ private const val SETTLE_MILLIS = 400L
 
 @Composable
 fun PlayerScreen(
-    channel: Channel,
-    streams: suspend (Channel) -> List<Stream>,
+    channel: Item,
+    streams: suspend (Item) -> List<Stream>,
     onSwitch: (Int) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -150,7 +150,7 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun Info(channel: Channel, loading: Boolean, modifier: Modifier) {
+private fun Info(channel: Item, loading: Boolean, modifier: Modifier) {
     Row(
         modifier
             .padding(48.dp)
@@ -176,7 +176,7 @@ private fun Info(channel: Channel, loading: Boolean, modifier: Modifier) {
 
 @Composable
 private fun Failure(
-    channel: Channel,
+    channel: Item,
     message: String,
     onRetry: () -> Unit,
     onClose: () -> Unit,
@@ -203,7 +203,7 @@ private fun Failure(
 }
 
 @OptIn(UnstableApi::class)
-private fun createPlayerView(context: Context) = PlayerView(context).apply {
+internal fun createPlayerView(context: Context) = PlayerView(context).apply {
     useController = false
     // The remote is handled by the screen around it.
     isFocusable = false

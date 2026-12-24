@@ -22,9 +22,9 @@ fun AccountScreen(onBack: () -> Unit, onChangeLogin: () -> Unit, onLogOut: () ->
     LaunchedEffect(Unit) { first.requestFocus() }
     Column(Modifier.padding(56.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Text("Account", style = MaterialTheme.typography.headlineMedium)
-        Text("Logging out removes the login and the saved channel lists from this TV.")
+        Text("Logging out removes the login and the saved lists and watch progress from this TV.")
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Button(onClick = onBack, Modifier.focusRequester(first)) { Text("Back to channels") }
+            Button(onClick = onBack, Modifier.focusRequester(first)) { Text("Back to the lists") }
             OutlinedButton(onClick = onChangeLogin) { Text("Change login") }
             OutlinedButton(onClick = onLogOut) { Text("Log out") }
         }

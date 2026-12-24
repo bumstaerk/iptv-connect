@@ -1,8 +1,8 @@
 package com.iptvconnect.tv.xtream
 
+import com.iptvconnect.tv.source.Section
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.SourceException.Reason
-import com.iptvconnect.tv.source.StreamType
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -14,25 +14,40 @@ class XtreamUrls(private val login: XtreamLogin) {
 
     fun account(): HttpUrl = api().build()
 
-    fun categories(): HttpUrl = api("get_live_categories").build()
+    fun categories(section: Section): HttpUrl = api(
+        when (section) {
+            Section.Live -> "get_live_categories"
+            Section.Films -> "get_vod_categories"
+            Section.Shows -> "get_series_categories"
+        },
+    ).build()
 
-    /** All channels when [categoryId] is null. */
-    fun channels(categoryId: String?): HttpUrl = api("get_live_streams")
-        .apply { if (categoryId != null) addQueryParameter("category_id", categoryId) }
+    /** Everything in the section when [categoryId] is null. */
+    fun items(section: Section, categoryId: String?): HttpUrl = api(
+        when (section) {
+            Section.Live -> "get_live_streams"
+            Section.Films -> "get_vod_streams"
+            Section.Shows -> "get_series"
+        },
+    ).apply { if (categoryId != null) addQueryParameter("category_id", categoryId) }.build()
+
+    fun film(id: String): HttpUrl = api("get_vod_info").addQueryParameter("vod_id", id).build()
+
+    fun show(id: String): HttpUrl =
+        api("get_series_info").addQueryParameter("series_id", id).build()
+
+    fun liveStream(id: String, extension: String) = stream("live", id, extension)
+
+    fun filmStream(id: String, extension: String) = stream("movie", id, extension)
+
+    fun episodeStream(id: String, extension: String) = stream("series", id, extension)
+
+    private fun stream(folder: String, id: String, extension: String): HttpUrl = base.newBuilder()
+        .addPathSegment(folder)
+        .addPathSegment(login.username)
+        .addPathSegment(login.password)
+        .addPathSegment("$id.$extension")
         .build()
-
-    fun live(streamId: String, type: StreamType): HttpUrl {
-        val extension = when (type) {
-            StreamType.MpegTs -> "ts"
-            StreamType.Hls -> "m3u8"
-        }
-        return base.newBuilder()
-            .addPathSegment("live")
-            .addPathSegment(login.username)
-            .addPathSegment(login.password)
-            .addPathSegment("$streamId.$extension")
-            .build()
-    }
 
     private fun api(action: String? = null): HttpUrl.Builder = base.newBuilder()
         .addPathSegment("player_api.php")

@@ -9,18 +9,17 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import com.iptvconnect.tv.Load
 import com.iptvconnect.tv.Refresh
 import com.iptvconnect.tv.Screen
 import com.iptvconnect.tv.data.DiskChannelCache
 import com.iptvconnect.tv.source.Category
-import com.iptvconnect.tv.source.Channel
+import com.iptvconnect.tv.source.Item
+import com.iptvconnect.tv.source.Section
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.Stream
 import com.iptvconnect.tv.source.StreamType
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.time.Duration
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -30,7 +29,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowSystemClock
 
 @OptIn(ExperimentalTestApi::class)
 class ListsAndSwitchingTest : ScreenTest() {
@@ -38,44 +36,36 @@ class ListsAndSwitchingTest : ScreenTest() {
 
     private fun oldCache() = DiskChannelCache(folder.root.resolve("lists")) { 1_000L }
 
-    private fun waitFor(what: String, condition: () -> Boolean) = screen.waitUntil(what, 15_000) {
-        ShadowSystemClock.advanceBy(Duration.ofMillis(50))
-        condition()
-    }
-
-    private fun shows(text: String) =
-        screen.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty()
-
     @Test
     fun `an old saved list is shown while the provider cannot be reached`() {
         store.saved = login
-        oldCache().save(listOf(news))
-        oldCache().save(news, listOf(Channel("9", "From last time", 3)))
+        oldCache().save(Section.Live, listOf(news))
+        oldCache().save(Section.Live, news, listOf(Item("9", "From last time", 3)))
         source.failure = SourceException(SourceException.Reason.Unreachable)
         launch()
         focusIsOn("News")
         press(Key.DirectionCenter)
         focusIsOn("From last time")
-        assertTrue(model.state.value.channelsRefresh is Refresh.Failed)
+        assertTrue(model.state.value.browse.itemsRefresh is Refresh.Failed)
         assertTrue(shows("Showing the saved list."))
     }
 
     @Test
     fun `an old saved list is replaced and focus survives a channel that is gone`() {
         store.saved = login
-        oldCache().save(listOf(news))
-        oldCache().save(news, listOf(Channel("9", "From last time", 3)))
+        oldCache().save(Section.Live, listOf(news))
+        oldCache().save(Section.Live, news, listOf(Item("9", "From last time", 3)))
         launch()
         focusIsOn("News")
         press(Key.DirectionCenter)
         screen.waitUntil(5_000) { shows("News 1") }
-        assertEquals(60, (model.state.value.channels as Load.Ready).value.size)
+        assertEquals(60, model.state.value.browse.list.size)
         // Wherever it landed, the remote must still work.
         press(Key.DirectionLeft)
         press(Key.DirectionRight)
         press(Key.DirectionLeft)
         focusIsOn("News")
-        assertEquals("News 1", cache.channels(news)?.value?.first()?.name)
+        assertEquals("News 1", cache.items(Section.Live, news)?.value?.first()?.name)
     }
 
     @Test
@@ -91,7 +81,8 @@ class ListsAndSwitchingTest : ScreenTest() {
         assertEquals(1, source.channelRequests)
         press(Key.DirectionLeft)
         press(Key.DirectionLeft)
-        focusIsOn("Refresh")
+        focusIsOn("Live TV")
+        goTo("Refresh", Key.DirectionDown)
         press(Key.DirectionCenter)
         assertEquals(2, source.channelRequests)
         focusIsOn("Refresh")
@@ -104,7 +95,7 @@ class ListsAndSwitchingTest : ScreenTest() {
         launch()
         press(Key.DirectionCenter)
         focusIsOn("News 1")
-        model.play((model.state.value.channels as Load.Ready).value[14_999])
+        model.play(model.state.value.browse.list[14_999])
         screen.waitForIdle()
         back()
         focusIsOn("News 15000")
@@ -117,7 +108,7 @@ class ListsAndSwitchingTest : ScreenTest() {
         press(Key.DirectionCenter)
         focusIsOn("News 1")
         press(Key.DirectionCenter)
-        val playing = { model.state.value.channel?.name }
+        val playing = { model.state.value.playing?.name }
         press(Key.ChannelUp)
         assertEquals("News 2", playing())
         press(Key.DirectionDown)

@@ -1,7 +1,7 @@
 package com.iptvconnect.tv.xtream
 
+import com.iptvconnect.tv.source.Section
 import com.iptvconnect.tv.source.SourceException
-import com.iptvconnect.tv.source.StreamType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -46,9 +46,9 @@ class XtreamUrlsTest {
         val urls = urls("tv.example:8080")
         val api = "http://tv.example:8080/player_api.php?username=demo&password=pass1"
         assertEquals(api, urls.account().toString())
-        assertEquals("$api&action=get_live_categories", urls.categories().toString())
-        assertEquals("$api&action=get_live_streams", urls.channels(null).toString())
-        assertEquals("$api&action=get_live_streams&category_id=7", urls.channels("7").toString())
+        assertEquals("$api&action=get_live_categories", urls.categories(Section.Live).toString())
+        assertEquals("$api&action=get_live_streams", urls.items(Section.Live, null).toString())
+        assertEquals("$api&action=get_live_streams&category_id=7", urls.items(Section.Live, "7").toString())
     }
 
     @Test
@@ -56,18 +56,32 @@ class XtreamUrlsTest {
         val urls = urls("https://tv.example/panel")
         assertEquals(
             "https://tv.example/panel/live/demo/pass1/42.ts",
-            urls.live("42", StreamType.MpegTs).toString(),
+            urls.liveStream("42", "ts").toString(),
         )
         assertEquals(
             "https://tv.example/panel/live/demo/pass1/42.m3u8",
-            urls.live("42", StreamType.Hls).toString(),
+            urls.liveStream("42", "m3u8").toString(),
         )
+    }
+
+    @Test
+    fun `builds the film and show addresses`() {
+        val urls = urls("tv.example")
+        fun action(url: Any) = url.toString().substringAfter("&action=")
+        assertEquals("get_vod_categories", action(urls.categories(Section.Films)))
+        assertEquals("get_series_categories", action(urls.categories(Section.Shows)))
+        assertEquals("get_vod_streams&category_id=3", action(urls.items(Section.Films, "3")))
+        assertEquals("get_series", action(urls.items(Section.Shows, null)))
+        assertEquals("get_vod_info&vod_id=5", action(urls.film("5")))
+        assertEquals("get_series_info&series_id=6", action(urls.show("6")))
+        assertEquals("http://tv.example/movie/demo/pass1/5.mkv", urls.filmStream("5", "mkv").toString())
+        assertEquals("http://tv.example/series/demo/pass1/7.mp4", urls.episodeStream("7", "mp4").toString())
     }
 
     @Test
     fun `special characters in the login survive`() {
         val urls = urls("tv.example", "me@mail.example", "a/b?c&d#e f%+")
-        val live = urls.live("42", StreamType.MpegTs)
+        val live = urls.liveStream("42", "ts")
         assertEquals(
             listOf("live", "me@mail.example", "a/b?c&d#e f%+", "42.ts"),
             live.pathSegments,

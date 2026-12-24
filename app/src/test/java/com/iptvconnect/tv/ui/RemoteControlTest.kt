@@ -172,11 +172,9 @@ class RemoteControlTest : ScreenTest() {
         focusIsOn("News")
         press(Key.DirectionDown)
         press(Key.DirectionLeft)
-        while (screen.onAllNodes(isFocused() and hasText("Account")).fetchSemanticsNodes().isEmpty()) {
-            press(Key.DirectionDown)
-        }
+        goTo("Account", Key.DirectionDown)
         press(Key.DirectionCenter)
-        focusIsOn("Back to channels")
+        focusIsOn("Back to the lists")
         press(Key.DirectionRight)
         focusIsOn("Change login")
         press(Key.DirectionCenter)
@@ -193,7 +191,7 @@ class RemoteControlTest : ScreenTest() {
         press(Key.DirectionCenter)
         focusIsOn("News 1")
         model.openAccount()
-        focusIsOn("Back to channels")
+        focusIsOn("Back to the lists")
         press(Key.DirectionRight)
         press(Key.DirectionRight)
         focusIsOn("Log out")
@@ -211,10 +209,10 @@ class RemoteControlTest : ScreenTest() {
         MockWebServer().use { server ->
             repeat(10) { server.enqueue(MockResponse.Builder().code(404).build()) }
             server.start()
-            source.streams = listOf(
+            source.addressOf = { listOf(
                 Stream(server.url("/a.ts").toString(), StreamType.MpegTs),
                 Stream(server.url("/a.m3u8").toString(), StreamType.Hls),
-            )
+            ) }
             store.saved = login
             launch()
             press(Key.DirectionCenter)
