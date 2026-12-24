@@ -5,6 +5,7 @@ import com.iptvconnect.tv.source.ChannelSource
 import com.iptvconnect.tv.source.Details
 import com.iptvconnect.tv.source.Item
 import com.iptvconnect.tv.source.Kind
+import com.iptvconnect.tv.source.Programme
 import com.iptvconnect.tv.source.Section
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.SourceException.Reason
@@ -14,6 +15,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 import kotlin.coroutines.resumeWithException
@@ -29,12 +31,19 @@ class XtreamSource(login: XtreamLogin, private val http: OkHttpClient = defaultH
 
     private val urls = XtreamUrls(login)
 
-    override suspend fun connect() = get(urls.account(), XtreamParser::checkAccount)
+    /** Panels can take a while to put the whole guide together. */
+    private val patient by lazy { http.newBuilder().readTimeout(2, TimeUnit.MINUTES).build() }
+
+    /** The server's time zone. Few panels need it, so it is asked for once, when one does. */
+    @Volatile private var zone: ZoneId? = null
+    private var zoneAsked = false
+
+    override suspend fun connect() = get(urls.account(), parse = XtreamParser::checkAccount)
 
     override val sections = listOf(Section.Live, Section.Films, Section.Shows)
 
     override suspend fun categories(section: Section): List<Category> {
-        val listed = get(urls.categories(section), XtreamParser::categories)
+        val listed = get(urls.categories(section), parse = XtreamParser::categories)
         return listed.filter { it.id != ALL } + everything(section)
     }
 
@@ -49,7 +58,7 @@ class XtreamSource(login: XtreamLogin, private val http: OkHttpClient = defaultH
 
     override suspend fun items(section: Section, category: Category): List<Item> = get(
         urls.items(section, category.id.takeIf { it != ALL }),
-        when (section) {
+        parse = when (section) {
             Section.Live -> XtreamParser::channels
             Section.Films -> XtreamParser::films
             Section.Shows -> XtreamParser::shows
@@ -57,8 +66,8 @@ class XtreamSource(login: XtreamLogin, private val http: OkHttpClient = defaultH
     )
 
     override suspend fun details(item: Item): Details = when (item.kind) {
-        Kind.Film -> get(urls.film(item.id), XtreamParser::details)
-        Kind.Show -> get(urls.show(item.id), XtreamParser::details)
+        Kind.Film -> get(urls.film(item.id), parse = XtreamParser::details)
+        Kind.Show -> get(urls.show(item.id), parse = XtreamParser::details)
         Kind.Channel, Kind.Episode -> Details()
     }
 
@@ -78,7 +87,22 @@ class XtreamSource(login: XtreamLogin, private val http: OkHttpClient = defaultH
         }
     }
 
-    private suspend fun <T> get(url: HttpUrl, parse: (InputStream) -> T): T =
+    override suspend fun programmes(channel: Item): List<Programme> {
+        val url = urls.programmes(channel.id)
+        val answer = get(url) { XtreamParser.programmes(it, zone) }
+        if (!answer.needsZone || zoneAsked) return answer.programmes
+        zone = get(urls.account(), parse = XtreamParser::timeZone)
+        zoneAsked = true
+        return if (zone == null) answer.programmes
+        else get(url) { XtreamParser.programmes(it, zone) }.programmes
+    }
+
+    override suspend fun guide(from: Long, until: Long, found: (String, Programme) -> Unit) =
+        get(urls.guide(), patient) { ProgrammeParser.xmltv(it, from, until, found) }
+
+    private suspend fun <T> get(
+        url: HttpUrl, http: OkHttpClient = this.http, parse: (InputStream) -> T,
+    ): T =
         suspendCancellableCoroutine { continuation ->
             val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
             val call = http.newCall(request)

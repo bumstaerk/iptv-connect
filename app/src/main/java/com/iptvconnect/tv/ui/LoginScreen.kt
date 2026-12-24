@@ -121,7 +121,7 @@ fun LoginScreen(
 }
 
 @Composable
-private fun Field(
+fun Field(
     label: String,
     value: String,
     onChange: (String) -> Unit,

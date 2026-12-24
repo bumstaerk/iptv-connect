@@ -4,11 +4,14 @@ import com.iptvconnect.tv.source.Category
 import com.iptvconnect.tv.source.Details
 import com.iptvconnect.tv.source.Item
 import com.iptvconnect.tv.source.Kind
+import com.iptvconnect.tv.source.Programme
 import com.iptvconnect.tv.source.Season
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.SourceException.Reason
 import java.io.BufferedInputStream
 import java.io.InputStream
+import java.time.DateTimeException
+import java.time.ZoneId
 import java.util.Locale
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
@@ -60,6 +63,7 @@ object XtreamParser {
             number = entry.number("num"),
             picture = entry.picture("stream_icon"),
             category = entry.text("category_id"),
+            guide = ProgrammeParser.guideName(entry.text("epg_channel_id")),
         )
     }.distinctBy { it.id }
 
@@ -89,6 +93,37 @@ object XtreamParser {
             category = entry.text("category_id"),
         )
     }.distinctBy { it.id }
+
+    /** The time zone the server gives local times in, from the answer about the account. */
+    fun timeZone(input: InputStream): ZoneId? = decoding {
+        val root = json.decodeFromStream<JsonElement>(skipByteOrderMark(input)) as? JsonObject
+        try {
+            (root?.get("server_info") as? JsonObject)?.text("timezone")?.let(ZoneId::of)
+        } catch (_: DateTimeException) {
+            null
+        }
+    }
+
+    /** Reads get_short_epg, in order. [zone] is the server's, where that is known. */
+    fun programmes(input: InputStream, zone: ZoneId?): ShortGuide = decoding {
+        val root = json.decodeFromStream<JsonElement>(skipByteOrderMark(input))
+        val listed = ((root as? JsonObject)?.get("epg_listings") as? JsonArray)
+            .orEmpty().filterIsInstance<JsonObject>()
+        ShortGuide(
+            listed.mapNotNull {
+                ProgrammeParser.short(
+                    it.text("title"), it.text("start_timestamp"), it.text("stop_timestamp"),
+                    it.text("start"), it.text("end") ?: it.text("stop"), zone,
+                )
+            }.distinctBy { it.start }.sortedBy { it.start },
+            needsZone = zone == null && listed.any {
+                it.text("start_timestamp") == null && it.text("start") != null
+            },
+        )
+    }
+
+    /** With [needsZone], some entries were left out that the server's time zone makes readable. */
+    class ShortGuide(val programmes: List<Programme>, val needsZone: Boolean)
 
     /** Reads get_vod_info and get_series_info; anything missing is simply left out. */
     fun details(input: InputStream): Details = decoding {

@@ -79,6 +79,7 @@ class PrivateLibrary(context: Context) : Library {
         item.picture?.let { put("picture", it) }
         item.format?.let { put("format", it) }
         item.year?.let { put("year", it) }
+        item.guide?.let { put("guide", it) }
     }
 
     private fun read(entry: JsonObject): Item? {
@@ -91,6 +92,7 @@ class PrivateLibrary(context: Context) : Library {
             kind = Kind.entries.firstOrNull { it.name == text("kind") } ?: return null,
             format = text("format"),
             year = text("year"),
+            guide = text("guide"),
         )
     }
 }

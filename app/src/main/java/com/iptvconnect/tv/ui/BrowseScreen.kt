@@ -31,6 +31,7 @@ import com.iptvconnect.tv.Special
 import com.iptvconnect.tv.data.Progress
 import com.iptvconnect.tv.source.Category
 import com.iptvconnect.tv.source.Item
+import com.iptvconnect.tv.source.Programme
 import com.iptvconnect.tv.source.Section
 
 /** The menu at the far left stays put; next to it are the lists of the open section. */
@@ -46,6 +47,10 @@ fun BrowseScreen(
     onFavourite: (Item) -> Unit,
     onRetry: () -> Unit,
     onAccount: () -> Unit,
+    onSearch: () -> Unit,
+    programmes: (Item) -> List<Programme>,
+    onChannelsShown: (List<Item>) -> Unit,
+    onChannelFocused: (Item) -> Unit,
 ) {
     var hasFocus by remember { mutableStateOf(false) }
     val currentSection = remember { FocusRequester() }
@@ -56,7 +61,7 @@ fun BrowseScreen(
 
     Box(Modifier.fillMaxSize().onFocusChanged { hasFocus = it.hasFocus }) {
         Row {
-            Menu(state.sections, state.section, currentSection, onSection, onAccount)
+            Menu(state.sections, state.section, currentSection, onSection, onAccount, onSearch)
             key(state.section) {
                 when (val categories = state.browse.categories) {
                     Load.Idle, Load.Loading -> Message("Loading…", Modifier.padding(top = 54.px))
@@ -75,8 +80,14 @@ fun BrowseScreen(
                         onCategory = onCategory,
                         onItem = onItem,
                         onFavourite = onFavourite,
+                        programmes = programmes,
+                        onChannelsShown = onChannelsShown,
                     ) { channel ->
-                        Preview(channel, state.browse.category, isFavourite(channel))
+                        LaunchedEffect(channel.id) { onChannelFocused(channel) }
+                        Preview(
+                            channel, state.browse.category, isFavourite(channel),
+                            programmes(channel),
+                        )
                     }
                 }
             }
@@ -94,8 +105,10 @@ private fun Preview(
     channel: Item,
     category: Category?,
     favourite: Boolean,
+    programmes: List<Programme>,
     picture: @Composable (Item, Modifier) -> Unit = { item, modifier -> StillPicture(item, modifier) },
 ) {
+    val now = rememberNow()
     Column(Modifier.fillMaxWidth()) {
         picture(channel, Modifier.size(608.px, 342.px))
         Row(
@@ -115,6 +128,18 @@ private fun Preview(
                 }
             }
         }
+        programmes.on(now)?.let {
+            Column(
+                Modifier.padding(top = 36.px), verticalArrangement = Arrangement.spacedBy(12.px),
+            ) {
+                Words(
+                    it.title, 48, weight = 700, family = Condensed, lines = 2, lineHeight = 54f / 48,
+                )
+                ProgrammeProgress(it, now, focused = false, height = 8, size = 28)
+            }
+        }
+        val next = programmes.after(now)
+        if (next.isNotEmpty()) NextProgrammes(next, Modifier.padding(top = 32.px))
         Words(
             "Press OK to watch. Hold OK to " +
                 if (favourite) "remove from favourites." else "add to favourites.",

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -31,6 +32,9 @@ fun App(model: AppViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by model.state.collectAsStateWithLifecycle()
+    // Read only where a programme is shown, so news of one doesn't redraw everything.
+    val programmes = model.programmes.collectAsStateWithLifecycle()
+    val programmesOf = remember { { channel: Item -> programmes.value[channel.id].orEmpty() } }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(
@@ -67,6 +71,24 @@ fun App(model: AppViewModel) {
                     onFavourite = model::toggleFavourite,
                     onRetry = model::loadCategories,
                     onAccount = model::openAccount,
+                    onSearch = model::openSearch,
+                    programmes = programmesOf,
+                    onChannelsShown = model::showProgrammes,
+                    onChannelFocused = model::lookUp,
+                )
+
+                Screen.Search -> SearchScreen(
+                    state = state,
+                    positions = positions,
+                    isFavourite = remember(state.changes) { { model.isFavourite(it) } },
+                    progress = remember(state.changes) { { model.progress(it) } },
+                    onSection = model::openSection,
+                    onQuery = model::search,
+                    onItem = model::open,
+                    onFavourite = model::toggleFavourite,
+                    onRetry = model::loadSearch,
+                    onAccount = model::openAccount,
+                    onClose = model::closeSearch,
                 )
 
                 Screen.Details -> state.opened?.let { item ->
@@ -86,8 +108,9 @@ fun App(model: AppViewModel) {
                     } else {
                         Row {
                             Menu(
-                                state.sections, state.section, remember { FocusRequester() },
-                                model::openSection, model::openAccount,
+                                state.sections, state.section.takeIf { !state.searching },
+                                remember { FocusRequester() },
+                                model::openSection, model::openAccount, model::openSearch,
                             )
                             ShowScreen(
                                 show = item,
@@ -123,9 +146,15 @@ fun App(model: AppViewModel) {
                 Screen.Player -> state.playing?.let { item ->
                     BackHandler { model.stopPlaying() }
                     if (item.kind == Kind.Channel) {
+                        val nearby = remember(item, state.channels) { state.nearby() }
+                        // Only what this TV knows already: the connection is for the channel.
+                        LaunchedEffect(item, nearby) {
+                            model.showProgrammes(nearby.above + item + nearby.below)
+                        }
                         PlayerScreen(
                             channel = item,
-                            nearby = remember(item, state.browse.items) { state.nearby() },
+                            nearby = nearby,
+                            programmes = programmesOf,
                             onWatched = model::watched,
                             streams = model::streams,
                             onSwitch = model::switchChannel,

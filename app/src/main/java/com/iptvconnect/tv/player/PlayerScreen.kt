@@ -1,7 +1,6 @@
 package com.iptvconnect.tv.player
 
 import android.content.Context
-import android.text.format.DateFormat
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +45,7 @@ import androidx.media3.ui.PlayerView
 import com.iptvconnect.tv.Nearby
 import com.iptvconnect.tv.source.Item
 import com.iptvconnect.tv.source.SourceException
+import com.iptvconnect.tv.source.Programme
 import com.iptvconnect.tv.source.Stream
 import com.iptvconnect.tv.ui.BigButton
 import com.iptvconnect.tv.ui.BigNumber
@@ -53,9 +54,12 @@ import com.iptvconnect.tv.ui.Condensed
 import com.iptvconnect.tv.ui.Palette
 import com.iptvconnect.tv.ui.Title
 import com.iptvconnect.tv.ui.Words
+import com.iptvconnect.tv.ui.on
+import com.iptvconnect.tv.ui.ProgrammeProgress
 import com.iptvconnect.tv.ui.px
+import com.iptvconnect.tv.ui.rememberNow
+import com.iptvconnect.tv.ui.timeOfDay
 import com.iptvconnect.tv.ui.userMessage
-import java.util.Date
 import kotlinx.coroutines.delay
 
 /** How long the remote must rest before a channel is really opened while switching. */
@@ -68,6 +72,7 @@ private const val WATCHED_MILLIS = 5_000L
 fun PlayerScreen(
     channel: Item,
     nearby: Nearby,
+    programmes: (Item) -> List<Programme>,
     onWatched: (Item) -> Unit,
     streams: suspend (Item) -> List<Stream>,
     onSwitch: (Int) -> Unit,
@@ -164,7 +169,7 @@ fun PlayerScreen(
                 Modifier.align(Alignment.Center),
             )
         } else if (showInfo || status == PlayerStatus.Loading) {
-            Ladder(channel, nearby, status == PlayerStatus.Loading)
+            Ladder(channel, nearby, programmes, status == PlayerStatus.Loading)
             Clock(Modifier.align(Alignment.TopEnd))
         }
     }
@@ -174,7 +179,11 @@ fun PlayerScreen(
 
 /** The channel being watched between the ones the arrows lead to, in the order of the list. */
 @Composable
-private fun Ladder(channel: Item, nearby: Nearby, loading: Boolean) {
+private fun Ladder(
+    channel: Item, nearby: Nearby, programmes: (Item) -> List<Programme>, loading: Boolean,
+) {
+    val now = rememberNow()
+    val current = programmes(channel).on(now)
     Column(
         Modifier
             .padding(start = 96.px, top = 168.px)
@@ -183,7 +192,7 @@ private fun Ladder(channel: Item, nearby: Nearby, loading: Boolean) {
             .background(Palette.Ground)
             .padding(vertical = 16.px),
     ) {
-        nearby.above.forEach { Rung(it) }
+        nearby.above.forEach { Rung(it, programmes(it).on(now)) }
         Row(
             Modifier
                 .fillMaxWidth()
@@ -198,26 +207,42 @@ private fun Ladder(channel: Item, nearby: Nearby, loading: Boolean) {
                 weight = 800, lineHeight = 126f / 150,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.px)) {
+                if (current != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.px)) {
+                        Words(
+                            channel.name, 28, Modifier.weight(1f), Palette.OnFocus, weight = 600,
+                        )
+                        // Up here, so the rows below stay where they are when it goes.
+                        if (loading) Words("Loading…", 26, color = Palette.OnFocus)
+                    }
+                }
                 Words(
-                    channel.name, 48, color = Palette.OnFocus, weight = 700, family = Condensed,
-                    lines = 2, lineHeight = 52f / 48,
+                    current?.title ?: channel.name, 48, color = Palette.OnFocus, weight = 700,
+                    family = Condensed, lines = 2, lineHeight = 52f / 48,
                 )
-                if (loading) Words("Loading…", 26, color = Palette.OnFocus)
+                if (current != null) {
+                    Spacer(Modifier.height(6.px))
+                    ProgrammeProgress(current, now, focused = true, height = 10, size = 26)
+                }
+                if (loading && current == null) Words("Loading…", 26, color = Palette.OnFocus)
             }
         }
-        nearby.below.forEach { Rung(it) }
+        nearby.below.forEach { Rung(it, programmes(it).on(now)) }
     }
 }
 
 @Composable
-private fun Rung(channel: Item) = Row(
+private fun Rung(channel: Item, programme: Programme?) = Row(
     Modifier.height(100.px).padding(horizontal = 40.px),
     horizontalArrangement = Arrangement.spacedBy(24.px),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     BigNumber(channel.number, 64, 6, Palette.Quiet, Modifier.width(190.px))
     ChannelLogo(channel)
-    Words(channel.name, 32, weight = 600)
+    Column {
+        Words(channel.name, 32, weight = 600)
+        if (programme != null) Words(programme.title, 26, color = Palette.Quiet)
+    }
 }
 
 /** The time of day, the way this TV is set to write it. */
@@ -240,9 +265,6 @@ private fun Clock(modifier: Modifier) {
         weight = 700, family = Condensed,
     )
 }
-
-internal fun timeOfDay(context: Context, millis: Long): String =
-    DateFormat.getTimeFormat(context).format(Date(millis))
 
 @Composable
 private fun Failure(

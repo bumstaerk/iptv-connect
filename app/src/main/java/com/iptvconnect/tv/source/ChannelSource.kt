@@ -23,6 +23,15 @@ interface ChannelSource {
     /** More about a film or show; for a show also its episodes. */
     suspend fun details(item: Item): Details
 
+    /** What is on now and next on [channel], as far as the source knows. */
+    suspend fun programmes(channel: Item): List<Programme> = emptyList()
+
+    /**
+     * Goes through what is on between [from] and [until] on every channel that has a guide,
+     * handing over each programme with the [Item.guide] of its channel. Can take minutes.
+     */
+    suspend fun guide(from: Long, until: Long, found: (String, Programme) -> Unit) = Unit
+
     /** Addresses to try for a channel, film or episode, best first. */
     suspend fun streams(item: Item): List<Stream>
 }
@@ -37,8 +46,8 @@ data class Category(val id: String, val name: String)
 /**
  * Something in a list. [number] is a channel or episode number; [picture] is the web address of a
  * logo or poster; [format] is the file type of a film or episode; [added] is when the provider got
- * it, in seconds since 1970; [category] is the id of a category it is in. All but the id and name
- * can be missing.
+ * it, in seconds since 1970; [category] is the id of a category it is in; [guide] is what the TV
+ * guide calls a channel. All but the id and name can be missing.
  */
 data class Item(
     val id: String,
@@ -51,7 +60,11 @@ data class Item(
     val minutes: Int? = null,
     val added: Long? = null,
     val category: String? = null,
+    val guide: String? = null,
 )
+
+/** Something on TV, with its times in milliseconds since 1970. */
+data class Programme(val title: String, val start: Long, val end: Long)
 
 data class Details(
     val plot: String? = null,

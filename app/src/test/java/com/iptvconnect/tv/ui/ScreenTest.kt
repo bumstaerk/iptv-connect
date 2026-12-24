@@ -26,6 +26,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.iptvconnect.tv.AppViewModel
 import com.iptvconnect.tv.data.DiskChannelCache
+import com.iptvconnect.tv.data.GuideStore
 import com.iptvconnect.tv.data.Library
 import com.iptvconnect.tv.data.LoginStore
 import com.iptvconnect.tv.data.OwnList
@@ -35,6 +36,7 @@ import com.iptvconnect.tv.source.Category
 import com.iptvconnect.tv.source.Details
 import com.iptvconnect.tv.source.Item
 import com.iptvconnect.tv.source.Kind
+import com.iptvconnect.tv.source.Programme
 import com.iptvconnect.tv.source.Season
 import com.iptvconnect.tv.source.Section
 import com.iptvconnect.tv.source.ChannelSource
@@ -82,6 +84,7 @@ abstract class ScreenTest {
         var logoOf: (Int) -> String? = { null }
         var addressOf: (Item) -> List<Stream> = { emptyList() }
         var channelRequests = 0
+        var guideOf: (Int) -> String? = { null }
 
         override var sections = listOf(Section.Live, Section.Films, Section.Shows)
 
@@ -109,7 +112,10 @@ abstract class ScreenTest {
                 Section.Live -> {
                     channelRequests++
                     (1..size).map {
-                        Item("${category.id}-$it", "${category.name} $it", 100 + it, logoOf(it))
+                        Item(
+                            "${category.id}-$it", "${category.name} $it", 100 + it, logoOf(it),
+                            guide = guideOf(it),
+                        )
                     }
                 }
                 Section.Films -> (1..size).map {
@@ -140,6 +146,21 @@ abstract class ScreenTest {
         }
 
         override suspend fun streams(item: Item) = addressOf(item)
+
+        /** By channel id. */
+        var programmes = emptyMap<String, List<Programme>>()
+        val asked = mutableListOf<String>()
+        override suspend fun programmes(channel: Item): List<Programme> {
+            asked += channel.id
+            return programmes[channel.id].orEmpty()
+        }
+
+        var guideRequests = 0
+        var guide: suspend ((String, Programme) -> Unit) -> Unit = {}
+        override suspend fun guide(from: Long, until: Long, found: (String, Programme) -> Unit) {
+            guideRequests++
+            guide(found)
+        }
     }
 
     protected class MemoryProgress : ProgressStore {
@@ -165,11 +186,29 @@ abstract class ScreenTest {
     }
     protected val library = MemoryLibrary()
 
+    protected class MemoryGuide : GuideStore {
+        val saved = mutableMapOf<String, List<Programme>>()
+        var completed = 0L
+        var discarded = false
+        override fun programmes(channels: Collection<String>, from: Long, until: Long) =
+            saved.filterKeys { it in channels }
+                .mapValues { (_, list) -> list.filter { it.end > from && it.start < until } }
+        override fun completedAt() = completed
+        override fun startUpdate() = object : GuideStore.Update {
+            override fun add(channel: String, programme: Programme) {
+                saved[channel] = saved[channel].orEmpty() + programme
+            }
+            override fun finish() { completed = System.currentTimeMillis() }
+        }
+        override fun discard() { discarded = true; saved.clear(); completed = 0 }
+    }
+    protected val guide = MemoryGuide()
+
     @Before
     fun useRemote() = InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
 
     protected fun launch() {
-        model = AppViewModel(store, progress, library, { cache }, Dispatchers.Unconfined) { source }
+        model = AppViewModel(store, progress, library, { cache }, { guide }, Dispatchers.Unconfined) { source }
         screen.setContent { App(model) }
         screen.waitForIdle()
     }

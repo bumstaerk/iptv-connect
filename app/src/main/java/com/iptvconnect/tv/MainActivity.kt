@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.iptvconnect.tv.data.DatabaseGuideStore
 import com.iptvconnect.tv.data.DiskChannelCache
 import com.iptvconnect.tv.data.PrivateLibrary
 import com.iptvconnect.tv.data.PrivateLoginStore
@@ -25,6 +26,9 @@ class MainActivity : ComponentActivity() {
                     progress = PrivateProgressStore(applicationContext),
                     library = PrivateLibrary(applicationContext),
                     openCache = { DiskChannelCache(File(noBackupFilesDir, "lists")) },
+                    openGuide = {
+                        DatabaseGuideStore(applicationContext, File(noBackupFilesDir, "guide/guide.db"))
+                    },
                     createSource = ::XtreamSource,
                 )
             }

@@ -38,6 +38,14 @@ Lists are shown from the saved copy at once and fetched again when it is over an
 Account > Refresh the lists. "New" is picked from the list of everything, by the date the provider
 added it. Holding OK on a channel adds it to the favourites; films and shows have a button.
 
+Search goes through the full lists of channels, films and shows. They are kept in memory only while
+the search is open, and fetched one by one when they aren't saved yet or are a day old.
+
+What is on comes from the provider's `xmltv.php`, fetched twice a day into a database on the TV
+(`GuideStore`), 24 hours ahead. For a channel that is missing there, `get_short_epg` is asked when the
+remote rests on it. Neither happens while something plays. Times are handled in milliseconds since
+1970 and shown in the TV's own time zone.
+
 In the player, the arrows move the way they do in the list, and channel-up goes to the next one.
 `StreamConnections` keeps to one provider connection at a time, because many accounts allow no more.
 

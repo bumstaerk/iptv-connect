@@ -21,7 +21,7 @@ class DiskChannelCacheTest {
     private var time = 1_000L
     private val news = Category("1", "News")
     private val channels = listOf(
-        Item("10", "Ærø TV", 7, "http://img.example/a.png"),
+        Item("10", "Ærø TV", 7, "http://img.example/a.png", guide = "aeroe.dk"),
         Item("11", "No extras"),
     )
 

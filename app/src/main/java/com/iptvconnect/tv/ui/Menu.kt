@@ -27,14 +27,18 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 import com.iptvconnect.tv.source.Section
 
-/** The strip at the far left. [currentSection] is given to the open section, for focus. */
+/**
+ * The strip at the far left. [currentSection] is given to the open section, for focus; with no
+ * [section] open, the search is.
+ */
 @Composable
 fun Menu(
     sections: List<Section>,
-    section: Section,
+    section: Section?,
     currentSection: FocusRequester,
     onSection: (Section) -> Unit,
     onAccount: () -> Unit,
+    onSearch: () -> Unit,
 ) {
     Column(
         Modifier
@@ -45,6 +49,10 @@ fun Menu(
             .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(14.px),
     ) {
+        MenuItem(
+            "Search", searchIcon, section == null, onSearch,
+            if (section == null) Modifier.focusRequester(currentSection) else Modifier,
+        )
         sections.forEach {
             val open = it == section
             MenuItem(
@@ -106,6 +114,7 @@ private fun box(x: Int, y: Int, width: Int, height: Int) =
     "M${x + 3} ${y}h${width - 6}a3 3 0 0 1 3 3v${height - 6}a3 3 0 0 1 -3 3h-${width - 6}" +
         "a3 3 0 0 1 -3 -3v-${height - 6}a3 3 0 0 1 3 -3z "
 
+private val searchIcon = icon("M7 18a11 11 0 1 0 22 0a11 11 0 1 0 -22 0z M26 26L36 36")
 private val liveIcon = icon(box(4, 9, 32, 21) + "M13 36H27")
 private val filmsIcon = icon(box(5, 7, 30, 26) + "M12 7V33M28 7V33M5 20H12M28 20H35")
 private val showsIcon = icon(box(4, 15, 32, 20) + "M8 9H32M12 3H28")

@@ -51,6 +51,7 @@ class DiskChannelCache(
             year = readUTF().ifEmpty { null },
             added = readLong().takeIf { it > 0 },
             category = readUTF().ifEmpty { null },
+            guide = readUTF().ifEmpty { null },
         )
     }
 
@@ -70,6 +71,7 @@ class DiskChannelCache(
             writeUTF(it.year.orEmpty())
             writeLong(it.added ?: 0)
             writeUTF(it.category.orEmpty())
+            writeUTF(it.guide.orEmpty())
         }
 
     override fun counts(section: Section) =
@@ -140,7 +142,7 @@ class DiskChannelCache(
             .joinToString("", prefix = "${section.name}-") { "%02x".format(it) }
 
     private companion object {
-        const val VERSION = 3
+        const val VERSION = 4
         const val BUFFER = 64 * 1024
     }
 }

@@ -87,7 +87,8 @@ class DesignTest : ScreenTest() {
         press(Key.DirectionCenter)
         focusIsOn("News 1")
         repeat(4) { press(Key.DirectionDown) }
-        place(screen.onNode(hasText("Live TV")), 40, 54, 128, 108)
+        place(screen.onNode(hasText("Search")), 40, 54, 128, 108)
+        place(screen.onNode(hasText("Live TV")), 40, 176, 128, 108)
         place(screen.onNode(hasText("Account")), 40, 918, 128, 108)
         place(screen.onNode(hasText("Favourites")), 200, 54, 330, 76)
         place(screen.onNode(hasText("News 1") and hasText("101")), 560, 134, 650, 94)

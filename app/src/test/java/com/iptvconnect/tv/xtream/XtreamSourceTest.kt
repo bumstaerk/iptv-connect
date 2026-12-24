@@ -1,7 +1,9 @@
 package com.iptvconnect.tv.xtream
 
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.iptvconnect.tv.source.Category
 import com.iptvconnect.tv.source.Item
+import com.iptvconnect.tv.source.Programme
 import com.iptvconnect.tv.source.Section
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.SourceException.Reason
@@ -19,8 +21,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 /** Talks to a made-up provider running on this computer. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
 class XtreamSourceTest {
     private val server = MockWebServer()
     private lateinit var source: XtreamSource
@@ -134,5 +140,47 @@ class XtreamSourceTest {
         val error = failure { source.connect() }
         assertEquals(Reason.UnexpectedResponse, error.reason)
         assertFalse(error.stackTraceToString().contains("hidden-word"))
+    }
+
+    @Test
+    fun `asks for the programmes of one channel and for the whole guide`() = runBlocking {
+        answer("""{"epg_listings":[{"title":"TnU=","start_timestamp":"100","stop_timestamp":"200"}]}""")
+        answer(
+            """<tv><programme channel="One.DK" start="19700101000200 +0000" stop="19700101000300 +0000">
+            <title>Now</title></programme></tv>""",
+        )
+        val channel = Item("42", "One")
+        assertEquals(listOf(Programme("Nu", 100_000, 200_000)), source.programmes(channel))
+        val guide = mutableListOf<Pair<String, Programme>>()
+        source.guide(0, 1_000_000) { name, programme -> guide += name to programme }
+        assertEquals(listOf("one.dk" to Programme("Now", 120_000, 180_000)), guide)
+
+        val short = server.takeRequest().url
+        assertEquals("get_short_epg", short.queryParameter("action"))
+        assertEquals("42", short.queryParameter("stream_id"))
+        val whole = server.takeRequest().url
+        assertEquals("/xmltv.php", whole.encodedPath)
+        assertEquals("demo", whole.queryParameter("username"))
+    }
+
+    @Test
+    fun `asks for the time zone once, and only when the times need it`() = runBlocking {
+        val local = """{"epg_listings":[{"title":"TnU=","start":"2026-12-24 18:00:00","end":"2026-12-24 19:00:00"}]}"""
+        answer(local)
+        answer("""{"user_info":{"auth":1},"server_info":{"timezone":"Europe/Copenhagen"}}""")
+        answer(local)
+        answer(local)
+        val start = java.time.Instant.parse("2026-12-24T17:00:00Z").toEpochMilli()
+        assertEquals(start, source.programmes(Item("1", "One")).single().start)
+        assertEquals(start, source.programmes(Item("2", "Two")).single().start)
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun `a provider without a guide fails quietly and without the login`() {
+        answer("Not found", 404)
+        val error = failure { source.guide(0, 1) { _, _ -> } }
+        assertEquals(Reason.ServerError, error.reason)
+        assertFalse(error.toString().contains("hidden-word"))
     }
 }

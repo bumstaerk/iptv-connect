@@ -36,6 +36,12 @@ class XtreamUrls(private val login: XtreamLogin) {
     fun show(id: String): HttpUrl =
         api("get_series_info").addQueryParameter("series_id", id).build()
 
+    fun programmes(channel: String): HttpUrl = api("get_short_epg")
+        .addQueryParameter("stream_id", channel).addQueryParameter("limit", "4").build()
+
+    /** What is on, on every channel, in one large file. */
+    fun guide(): HttpUrl = script("xmltv.php").build()
+
     fun liveStream(id: String, extension: String) = stream("live", id, extension)
 
     fun filmStream(id: String, extension: String) = stream("movie", id, extension)
@@ -49,10 +55,12 @@ class XtreamUrls(private val login: XtreamLogin) {
         .addPathSegment("$id.$extension")
         .build()
 
-    private fun api(action: String? = null): HttpUrl.Builder = base.newBuilder()
-        .addPathSegment("player_api.php")
+    private fun script(name: String): HttpUrl.Builder = base.newBuilder()
+        .addPathSegment(name)
         .addQueryParameter("username", login.username)
         .addQueryParameter("password", login.password)
+
+    private fun api(action: String? = null): HttpUrl.Builder = script("player_api.php")
         .apply { if (action != null) addQueryParameter("action", action) }
 
     companion object {

@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +60,10 @@ import com.iptvconnect.tv.Special
 import com.iptvconnect.tv.data.Progress
 import com.iptvconnect.tv.source.Category
 import com.iptvconnect.tv.source.Item
+import com.iptvconnect.tv.source.Programme
 import com.iptvconnect.tv.source.Section
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 /** Remembers how far every list was scrolled, also while another screen is open. */
 class ListPositions {
@@ -85,6 +89,8 @@ fun Lists(
     onCategory: (Category) -> Unit,
     onItem: (Item) -> Unit,
     onFavourite: (Item) -> Unit,
+    programmes: (Item) -> List<Programme>,
+    onChannelsShown: (List<Item>) -> Unit,
     preview: @Composable (Item) -> Unit,
 ) {
     val name = section.name
@@ -255,6 +261,7 @@ fun Lists(
                                 if (browse.category == Special.Favourites) removed = it
                                 onFavourite(it)
                             },
+                            programmes, onChannelsShown,
                         )
                     }
                 }
@@ -320,7 +327,19 @@ private fun Rows(
     onFocused: (Item) -> Unit,
     onItem: (Item) -> Unit,
     onFavourite: (Item) -> Unit,
+    programmes: (Item) -> List<Programme>,
+    onShown: (List<Item>) -> Unit,
 ) {
+    val now = rememberNow()
+    // Once the list has come to rest, and again every so often as programmes end.
+    val period = now / (10 * 60_000)
+    LaunchedEffect(items, period) {
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.map { it.index } }.collectLatest { rows ->
+            delay(150)
+            onShown(rows.mapNotNull(items::getOrNull))
+        }
+    }
+
     LazyColumn(
         state = list,
         modifier = Modifier.padding(top = 16.px).focusRestorer(current).focusGroup(),
@@ -344,7 +363,12 @@ private fun Rows(
                 ) {
                     BigNumber(item.number, 44, 4, Palette.text(focused), Modifier.width(82.px))
                     ChannelLogo(item)
-                    Words(item.name, 32, color = Palette.text(focused), weight = 600)
+                    Column {
+                        Words(item.name, 32, color = Palette.text(focused), weight = 600)
+                        programmes(item).on(now)?.let {
+                            Words(it.title, 26, color = Palette.quiet(focused))
+                        }
+                    }
                 }
             }
         }
@@ -403,7 +427,7 @@ private fun Posters(
 }
 
 @Composable
-private fun PosterCard(
+fun PosterCard(
     item: Item,
     progress: Progress?,
     onClick: () -> Unit,
