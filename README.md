@@ -1,0 +1,33 @@
+# IPTV Connect
+
+A personal IPTV app for Google TV. Log in with an Xtream account, pick a category, watch a live
+channel full screen. It is sideloaded with adb, not published.
+
+## Build
+
+Needs JDK 17 or newer and the Android SDK (platform 37.1, build tools 36.0.0). Put the SDK path in
+`local.properties` as `sdk.dir=...` and point `JAVA_HOME` at the JDK.
+
+    ./gradlew :app:testDebugUnitTest     # tests, no TV needed
+    ./gradlew :app:assembleRelease       # app/build/outputs/apk/release/app-release.apk
+
+The release build is signed with this computer's debug key (`~/.android/debug.keystore`). An update
+signed by another computer won't install over it.
+
+## Install on the TV
+
+On the TV: Developer options > Wireless debugging > Pair device with pairing code.
+
+    adb pair <ip:pairing-port>
+    adb connect <ip:port>
+    adb install -r app/build/outputs/apk/release/app-release.apk
+
+## Layout
+
+- `source/` – `ChannelSource`, the only thing the screens and player know about where channels come
+  from. An M3U playlist would be a second implementation.
+- `xtream/` – the Xtream implementation: addresses, lenient parsing, requests.
+- `data/` – the saved login, in private storage and excluded from backup.
+- `ui/`, `player/` – the screens and Media3 playback.
+
+Stream addresses contain the login. Don't log them, and don't put a real login in the repository.

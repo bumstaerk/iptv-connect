@@ -1,0 +1,108 @@
+package com.iptvconnect.tv.xtream
+
+import com.iptvconnect.tv.source.Category
+import com.iptvconnect.tv.source.Channel
+import com.iptvconnect.tv.source.SourceException
+import com.iptvconnect.tv.source.SourceException.Reason
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class XtreamParserTest {
+    private fun categories(json: String) = XtreamParser.categories(json.byteInputStream())
+    private fun channels(json: String) = XtreamParser.channels(json.byteInputStream())
+    private fun account(json: String) = XtreamParser.checkAccount(json.byteInputStream())
+
+    private fun reasonOf(block: () -> Unit) =
+        assertThrows(SourceException::class.java) { block() }.reason
+
+    @Test
+    fun `ids may be strings or numbers`() {
+        val json = """[{"category_id":"1","category_name":"News","parent_id":0},
+            {"category_id":2,"category_name":"Sport"}]"""
+        assertEquals(listOf(Category("1", "News"), Category("2", "Sport")), categories(json))
+        assertEquals(
+            listOf(Channel("10", "One"), Channel("11", "Two")),
+            channels("""[{"stream_id":10,"name":"One","num":"1"},{"stream_id":"11","name":"Two"}]"""),
+        )
+    }
+
+    @Test
+    fun `odd entries are skipped and missing names filled in`() {
+        val json = """[null, 5, "x", [], {}, {"stream_id":null,"name":"No id"},
+            {"stream_id":"","name":"Empty id"}, {"stream_id":{"a":1}},
+            {"stream_id":1}, {"stream_id":2,"name":null}, {"stream_id":3,"name":" Three "},
+            {"stream_id":3,"name":"Again"}, {"stream_id":4,"name":123}]"""
+        assertEquals(
+            listOf(
+                Channel("1", "Channel 1"), Channel("2", "Channel 2"),
+                Channel("3", "Three"), Channel("4", "123"),
+            ),
+            channels(json),
+        )
+    }
+
+    @Test
+    fun `a list may arrive as an object`() {
+        val json = """{"0":{"stream_id":1,"name":"A"},"5":{"stream_id":2,"name":"B"}}"""
+        assertEquals(listOf(Channel("1", "A"), Channel("2", "B")), channels(json))
+    }
+
+    @Test
+    fun `nothing to list is not an error`() {
+        listOf("[]", "{}", "null", "false", "  [ ] ").forEach {
+            assertTrue(it, channels(it).isEmpty())
+        }
+    }
+
+    @Test
+    fun `text outside ascii and a byte order mark are fine`() {
+        assertEquals(
+            listOf(Channel("1", "Ærø TV æøå")),
+            channels("\uFEFF[{\"stream_id\":1,\"name\":\"Ærø TV \\u00e6øå\"}]"),
+        )
+    }
+
+    @Test
+    fun `answers that are not a list are errors`() {
+        listOf("", "<html>Blocked</html>", "[{\"stream_id\":1,", "{\"error\":\"x\"}", "\"no\"")
+            .forEach { assertEquals(it, Reason.UnexpectedResponse, reasonOf { channels(it) }) }
+    }
+
+    @Test
+    fun `a refused login instead of a list is recognised`() {
+        assertEquals(
+            Reason.LoginRejected,
+            reasonOf { categories("""{"user_info":{"auth":0}}""") },
+        )
+    }
+
+    @Test
+    fun `usable accounts pass`() {
+        account("""{"user_info":{"auth":1,"status":"Active"},"server_info":{}}""")
+        account("""{"user_info":{"auth":"1","status":"Trial"}}""")
+        account("""{"user_info":{"auth":true}}""")
+        account("""{"user_info":{"username":"demo","status":"Active"}}""")
+    }
+
+    @Test
+    fun `unusable accounts say why`() {
+        assertEquals(Reason.LoginRejected, reasonOf { account("""{"user_info":{"auth":0}}""") })
+        assertEquals(Reason.LoginRejected, reasonOf { account("""{"user_info":{"auth":"0"}}""") })
+        assertEquals(Reason.LoginRejected, reasonOf { account("""{"user_info":{}}""") })
+        assertEquals(
+            Reason.AccountInactive,
+            reasonOf { account("""{"user_info":{"auth":1,"status":"Expired"}}""") },
+        )
+        listOf("[]", "", "{}", "<html>").forEach {
+            assertEquals(it, Reason.UnexpectedResponse, reasonOf { account(it) })
+        }
+    }
+
+    @Test
+    fun `reads a very long list`() {
+        val json = (1..50_000).joinToString(",", "[", "]") { """{"stream_id":$it,"name":"C$it"}""" }
+        assertEquals(50_000, channels(json).size)
+    }
+}
