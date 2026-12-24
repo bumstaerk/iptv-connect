@@ -34,16 +34,18 @@ class XtreamSource(login: XtreamLogin, private val http: OkHttpClient = defaultH
     override val sections = listOf(Section.Live, Section.Films, Section.Shows)
 
     override suspend fun categories(section: Section): List<Category> {
-        val all = Category(
-            ALL,
-            when (section) {
-                Section.Live -> "All channels"
-                Section.Films -> "All films"
-                Section.Shows -> "All TV shows"
-            },
-        )
-        return get(urls.categories(section), XtreamParser::categories).filter { it.id != ALL } + all
+        val listed = get(urls.categories(section), XtreamParser::categories)
+        return listed.filter { it.id != ALL } + everything(section)
     }
+
+    override fun everything(section: Section) = Category(
+        ALL,
+        when (section) {
+            Section.Live -> "All channels"
+            Section.Films -> "All films"
+            Section.Shows -> "All TV shows"
+        },
+    )
 
     override suspend fun items(section: Section, category: Category): List<Item> = get(
         urls.items(section, category.id.takeIf { it != ALL }),

@@ -17,6 +17,10 @@ interface ChannelCache {
     fun save(section: Section, categories: List<Category>)
     fun save(section: Section, category: Category, items: List<Item>)
 
+    /** How much is in each category, by id, as far as that has been seen. */
+    fun counts(section: Section): Map<String, Int>
+    fun saveCounts(section: Section, counts: Map<String, Int>)
+
     /** Deletes everything. Later saves, from requests still under way, are ignored. */
     fun discard()
 }
@@ -44,6 +48,9 @@ class DiskChannelCache(
             picture = readUTF().ifEmpty { null },
             kind = section.kind,
             format = readUTF().ifEmpty { null },
+            year = readUTF().ifEmpty { null },
+            added = readLong().takeIf { it > 0 },
+            category = readUTF().ifEmpty { null },
         )
     }
 
@@ -60,6 +67,18 @@ class DiskChannelCache(
             writeInt(it.number ?: 0)
             writeUTF(it.picture.orEmpty())
             writeUTF(it.format.orEmpty())
+            writeUTF(it.year.orEmpty())
+            writeLong(it.added ?: 0)
+            writeUTF(it.category.orEmpty())
+        }
+
+    override fun counts(section: Section) =
+        read("${section.name}-counts") { readUTF() to readInt() }?.value.orEmpty().toMap()
+
+    override fun saveCounts(section: Section, counts: Map<String, Int>) =
+        write("${section.name}-counts", counts.toList()) { (id, count) ->
+            writeUTF(id)
+            writeInt(count)
         }
 
     @Synchronized
@@ -121,7 +140,7 @@ class DiskChannelCache(
             .joinToString("", prefix = "${section.name}-") { "%02x".format(it) }
 
     private companion object {
-        const val VERSION = 2
+        const val VERSION = 3
         const val BUFFER = 64 * 1024
     }
 }

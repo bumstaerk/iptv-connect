@@ -15,6 +15,9 @@ interface ChannelSource {
 
     suspend fun categories(section: Section): List<Category>
 
+    /** The category that holds everything in [section]; [categories] lists it too. */
+    fun everything(section: Section): Category
+
     suspend fun items(section: Section, category: Category): List<Item>
 
     /** More about a film or show; for a show also its episodes. */
@@ -33,7 +36,9 @@ data class Category(val id: String, val name: String)
 
 /**
  * Something in a list. [number] is a channel or episode number; [picture] is the web address of a
- * logo or poster; [format] is the file type of a film or episode. All three can be missing.
+ * logo or poster; [format] is the file type of a film or episode; [added] is when the provider got
+ * it, in seconds since 1970; [category] is the id of a category it is in. All but the id and name
+ * can be missing.
  */
 data class Item(
     val id: String,
@@ -42,6 +47,10 @@ data class Item(
     val picture: String? = null,
     val kind: Kind = Kind.Channel,
     val format: String? = null,
+    val year: String? = null,
+    val minutes: Int? = null,
+    val added: Long? = null,
+    val category: String? = null,
 )
 
 data class Details(
@@ -51,6 +60,8 @@ data class Details(
     val rating: String? = null,
     val genre: String? = null,
     val seasons: List<Season> = emptyList(),
+    /** The web address of a wide picture. */
+    val backdrop: String? = null,
 )
 
 data class Season(val number: Int, val episodes: List<Item>)

@@ -35,6 +35,7 @@ object XtreamParser {
     }
 
     private val YEAR = Regex("(19|20)\\d\\d")
+    private val YEAR_IN_NAME = Regex("\\(((?:19|20)\\d\\d)\\)\\s*$")
     private val FORMAT = Regex("[a-z0-9]{1,5}")
     private val INACTIVE = setOf("expired", "banned", "disabled")
 
@@ -58,6 +59,7 @@ object XtreamParser {
             name = entry.text("name") ?: "Channel $id",
             number = entry.number("num"),
             picture = entry.picture("stream_icon"),
+            category = entry.text("category_id"),
         )
     }.distinctBy { it.id }
 
@@ -69,6 +71,9 @@ object XtreamParser {
             picture = entry.picture("stream_icon", "cover"),
             kind = Kind.Film,
             format = entry.format(),
+            year = entry.year(),
+            added = entry.moment("added"),
+            category = entry.text("category_id"),
         )
     }.distinctBy { it.id }
 
@@ -79,6 +84,9 @@ object XtreamParser {
             name = entry.text("name") ?: "Show $id",
             picture = entry.picture("cover", "stream_icon"),
             kind = Kind.Show,
+            year = entry.year(),
+            added = entry.moment("last_modified", "added"),
+            category = entry.text("category_id"),
         )
     }.distinctBy { it.id }
 
@@ -91,13 +99,13 @@ object XtreamParser {
         val info = root["info"] as? JsonObject ?: JsonObject(emptyMap())
         Details(
             plot = info.text("plot") ?: info.text("description"),
-            year = listOf("releasedate", "releaseDate", "release_date", "year")
-                .firstNotNullOfOrNull { info.text(it)?.let(YEAR::find)?.value },
+            year = info.year(),
             minutes = info.minutes(),
             rating = info.text("rating")?.toDoubleOrNull()?.takeIf { it > 0 }
                 ?.let { String.format(Locale.ROOT, "%.1f", it) },
             genre = info.text("genre"),
             seasons = seasons(root["episodes"]),
+            backdrop = info.pictures("backdrop_path"),
         )
     }
 
@@ -140,6 +148,7 @@ object XtreamParser {
             picture = info?.picture("movie_image", "cover_big"),
             kind = Kind.Episode,
             format = entry.format(),
+            minutes = info?.minutes(),
         )
     }
 
@@ -151,6 +160,22 @@ object XtreamParser {
         val clock = text("duration")?.split(":")?.map { it.trim().toIntOrNull() ?: return null }
         if (clock?.size == 3) return (clock[0] * 60 + clock[1]).takeIf { it > 0 }
         return (text("episode_run_time") ?: text("runtime"))?.toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    /** From a field of its own, or from a name that ends in "(1999)". */
+    private fun JsonObject.year() = listOf("releasedate", "releaseDate", "release_date", "year")
+        .firstNotNullOfOrNull { text(it)?.let(YEAR::find)?.value }
+        ?: text("name")?.let(YEAR_IN_NAME::find)?.groupValues?.get(1)
+
+    private fun JsonObject.moment(vararg keys: String) =
+        keys.firstNotNullOfOrNull { key -> text(key)?.toLongOrNull()?.takeIf { it > 0 } }
+
+    /** One address, or the first of a list of them. */
+    private fun JsonObject.pictures(key: String) = when (val value = get(key)) {
+        is JsonArray -> value.firstNotNullOfOrNull {
+            (it as? JsonPrimitive)?.content?.trim()?.takeIf(::isWebAddress)
+        }
+        else -> picture(key)
     }
 
     private fun JsonObject.number(key: String) = text(key)?.toIntOrNull()?.takeIf { it > 0 }

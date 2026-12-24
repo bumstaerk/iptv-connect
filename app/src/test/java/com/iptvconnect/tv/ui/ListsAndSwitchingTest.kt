@@ -19,7 +19,6 @@ import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.Stream
 import com.iptvconnect.tv.source.StreamType
 import java.io.ByteArrayOutputStream
-import java.io.File
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -82,10 +81,14 @@ class ListsAndSwitchingTest : ScreenTest() {
         press(Key.DirectionLeft)
         press(Key.DirectionLeft)
         focusIsOn("Live TV")
-        goTo("Refresh", Key.DirectionDown)
+        goTo("Account", Key.DirectionDown)
+        press(Key.DirectionCenter)
+        goTo("Refresh the lists", Key.DirectionRight)
         press(Key.DirectionCenter)
         assertEquals(2, source.channelRequests)
-        focusIsOn("Refresh")
+        // Back in the lists, with something for the remote to act on.
+        assertEquals(Screen.Browse, model.state.value.screen)
+        focusIsOn("News")
     }
 
     @Test
@@ -187,9 +190,7 @@ class ListsAndSwitchingTest : ScreenTest() {
                 image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
                 pixels.count { it == magenta } > 5_000
             }
-            File("build/channel-list.png").outputStream().use {
-                picture().compress(Bitmap.CompressFormat.PNG, 100, it)
-            }
+            picture("live")
         }
     }
 

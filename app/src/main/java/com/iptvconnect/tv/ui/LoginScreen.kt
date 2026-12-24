@@ -31,7 +31,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -42,15 +41,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import com.iptvconnect.tv.xtream.XtreamLogin
 
@@ -82,11 +78,11 @@ fun LoginScreen(
             .fillMaxSize()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 56.dp, vertical = 28.dp)
-            .widthIn(max = 640.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 96.px, vertical = 54.px)
+            .widthIn(max = 1280.px),
+        verticalArrangement = Arrangement.spacedBy(28.px),
     ) {
-        Text("Xtream login", style = MaterialTheme.typography.headlineMedium)
+        Title("Xtream login", 104, 104, 1)
         Field(
             label = "Server address",
             hint = "Example: http://example.com:8080",
@@ -106,17 +102,21 @@ fun LoginScreen(
             hidden = !showPassword,
             onDone = connect,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.px)) {
             // Stays enabled while connecting: disabling the focused button would lose focus.
-            Button(onClick = connect, Modifier.focusRequester(connectButton)) {
-                Text(if (connecting) "Connecting…" else "Connect")
-            }
-            OutlinedButton(onClick = { showPassword = !showPassword }) {
-                Text(if (showPassword) "Hide password" else "Show password")
-            }
+            BigButton(
+                if (connecting) "Connecting…" else "Connect", connect,
+                Modifier.focusRequester(connectButton),
+            )
+            BigButton(
+                if (showPassword) "Hide password" else "Show password",
+                { showPassword = !showPassword },
+            )
         }
-        if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
-        else if (!complete) Text("Fill in all three fields, then choose Connect.")
+        if (error != null) Words(error, 32, weight = 700, lines = 3)
+        else if (!complete) {
+            Words("Fill in all three fields, then choose Connect.", 28, color = Palette.Quiet)
+        }
     }
 }
 
@@ -134,7 +134,7 @@ private fun Field(
     val focus = LocalFocusManager.current
     val softKeyboard = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(12.px)
 
     // With the keyboard open there is little room; scroll to the label as well as the field.
     val whole = remember { BringIntoViewRequester() }
@@ -142,21 +142,19 @@ private fun Field(
 
     Column(
         Modifier.bringIntoViewRequester(whole),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.px),
     ) {
         // Always shown above the field, so it stays when the field is focused or filled.
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(label, Modifier.alignByBaseline(), style = MaterialTheme.typography.titleLarge)
-            if (hint != null) {
-                Text(hint, Modifier.alignByBaseline(), style = MaterialTheme.typography.bodyLarge)
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(28.px)) {
+            Words(label, 34, Modifier.alignByBaseline(), weight = 600)
+            if (hint != null) Words(hint, 28, Modifier.alignByBaseline(), Palette.Quiet)
         }
         BasicTextField(
             value = value,
             onValueChange = onChange,
             singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
-            cursorBrush = SolidColor(Color.White),
+            textStyle = TextStyle(color = Palette.Text, fontSize = 32.pxText, fontFamily = Sans),
+            cursorBrush = SolidColor(Palette.Focus),
             visualTransformation =
                 if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(
@@ -192,9 +190,9 @@ private fun Field(
             decorationBox = { field ->
                 Column(
                     Modifier
-                        .background(Color(0xFF1E252C), shape)
-                        .border(2.dp, if (focused) Color.White else Color(0xFF46525E), shape)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .background(Palette.Raised, shape)
+                        .border(6.px, if (focused) Palette.Focus else Palette.Raised, shape)
+                        .padding(horizontal = 24.px, vertical = 18.px),
                 ) { field() }
             },
         )

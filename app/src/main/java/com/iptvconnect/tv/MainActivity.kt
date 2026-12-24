@@ -8,6 +8,7 @@ import androidx.activity.viewModels
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.iptvconnect.tv.data.DiskChannelCache
+import com.iptvconnect.tv.data.PrivateLibrary
 import com.iptvconnect.tv.data.PrivateLoginStore
 import com.iptvconnect.tv.data.PrivateProgressStore
 import com.iptvconnect.tv.ui.App
@@ -22,6 +23,7 @@ class MainActivity : ComponentActivity() {
                 AppViewModel(
                     store = PrivateLoginStore(applicationContext),
                     progress = PrivateProgressStore(applicationContext),
+                    library = PrivateLibrary(applicationContext),
                     openCache = { DiskChannelCache(File(noBackupFilesDir, "lists")) },
                     createSource = ::XtreamSource,
                 )

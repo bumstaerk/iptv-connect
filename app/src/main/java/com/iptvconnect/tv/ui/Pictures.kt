@@ -19,14 +19,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Text
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.disk.DiskCache
@@ -38,54 +33,54 @@ import com.iptvconnect.tv.source.Item
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** The channel's logo, or its initials while there is none to show. Always the same size. */
+/** The channel's logo, or its initials while there is none to show. [width] is in design pixels. */
 @Composable
-fun ChannelLogo(channel: Item, modifier: Modifier = Modifier, width: Dp = 64.dp) = Picture(
-    url = channel.picture,
-    fallback = initials(channel.name),
-    fallbackSize = (width.value / 4).sp,
-    scale = ContentScale.Fit,
-    modifier = modifier.size(width, width * 0.625f).clip(RoundedCornerShape(6.dp)),
-    padding = 4.dp,
-)
+fun ChannelLogo(channel: Item, modifier: Modifier = Modifier, width: Int = 84, radius: Int = 8) {
+    val colors = Palette.Initials
+    Picture(
+        url = channel.picture,
+        background = Palette.Logo,
+        scale = ContentScale.Fit,
+        modifier = modifier.size(width.px, (width * 2 / 3).px).clip(RoundedCornerShape(radius.px)),
+        padding = (width / 14).px,
+    ) {
+        Words(
+            initials(channel.name), width * 33 / 84,
+            color = colors[channel.name.hashCode().mod(colors.size)],
+            weight = 800, family = Condensed,
+        )
+    }
+}
 
 /** The poster, or the title while there is none to show. The size comes from [modifier]. */
 @Composable
-fun Poster(item: Item, modifier: Modifier) = Picture(
+fun Poster(item: Item, modifier: Modifier, titleSize: Int = 34) = Picture(
     url = item.picture,
-    fallback = item.name,
-    fallbackSize = 14.sp,
+    background = Palette.Raised,
     scale = ContentScale.Crop,
     modifier = modifier,
-)
+) {
+    Words(
+        item.name, titleSize, Modifier.padding(16.px),
+        weight = 800, family = Condensed, lines = 6, lineHeight = 1f, align = TextAlign.Center,
+    )
+}
 
 @Composable
 private fun Picture(
     url: String?,
-    fallback: String,
-    fallbackSize: TextUnit,
+    background: Color,
     scale: ContentScale,
     modifier: Modifier,
     padding: Dp = 0.dp,
+    fallback: @Composable () -> Unit,
 ) {
     var loaded by remember(url) { mutableStateOf(false) }
     Box(
-        // Mid grey, because logos are drawn for light and for dark backgrounds.
-        modifier.background(Color(0xFF4A5662)).clearAndSetSemantics { },
+        modifier.background(background).clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        if (!loaded) {
-            Text(
-                fallback,
-                Modifier.padding(6.dp),
-                color = Color.White,
-                fontSize = fallbackSize,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                maxLines = 5,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        if (!loaded) fallback()
         if (url != null) {
             AsyncImage(
                 model = url,

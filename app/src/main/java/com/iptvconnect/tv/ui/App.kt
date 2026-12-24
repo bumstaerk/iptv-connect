@@ -1,6 +1,7 @@
 package com.iptvconnect.tv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -8,7 +9,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -20,6 +21,8 @@ import com.iptvconnect.tv.AppViewModel
 import com.iptvconnect.tv.Screen
 import com.iptvconnect.tv.player.PlayerScreen
 import com.iptvconnect.tv.player.VideoScreen
+import com.iptvconnect.tv.source.Category
+import com.iptvconnect.tv.source.Item
 import com.iptvconnect.tv.source.Kind
 import kotlinx.coroutines.launch
 
@@ -35,8 +38,8 @@ fun App(model: AppViewModel) {
             shape = RectangleShape,
             // Without a content colour, text on a custom background falls back to black.
             colors = SurfaceDefaults.colors(
-                containerColor = Color(0xFF101418),
-                contentColor = Color.White,
+                containerColor = Palette.Ground,
+                contentColor = Palette.Text,
             ),
         ) {
             // Kept here so the lists are where they were when another screen closes.
@@ -56,36 +59,48 @@ fun App(model: AppViewModel) {
                 Screen.Browse -> BrowseScreen(
                     state = state,
                     positions = positions,
+                    isFavourite = remember(state.changes) { { model.isFavourite(it) } },
+                    progress = remember(state.changes) { { model.progress(it) } },
                     onSection = model::openSection,
                     onCategory = model::openCategory,
                     onItem = model::open,
+                    onFavourite = model::toggleFavourite,
                     onRetry = model::loadCategories,
-                    onRefresh = model::refresh,
                     onAccount = model::openAccount,
                 )
 
                 Screen.Details -> state.opened?.let { item ->
                     BackHandler { model.backToLists() }
+                    val favourite = remember(item, state.changes) { model.isFavourite(item) }
                     if (item.kind == Kind.Film) {
                         FilmScreen(
                             film = item,
                             details = state.details,
-                            progress = remember(item, state.progressChanges) {
+                            progress = remember(item, state.changes) {
                                 model.progress(item)
                             },
+                            favourite = favourite,
                             onPlay = { fromStart -> model.play(item, fromStart) },
+                            onFavourite = { model.toggleFavourite(item) },
                         )
                     } else {
-                        ShowScreen(
-                            show = item,
-                            details = state.details,
-                            episodes = state.episodes,
-                            positions = positions,
-                            progress = remember(state.progressChanges) { { model.progress(it) } },
-                            onSeason = model::openSeason,
-                            onEpisode = model::open,
-                            onRetry = model::loadDetails,
-                        )
+                        Row {
+                            Menu(
+                                state.sections, state.section, remember { FocusRequester() },
+                                model::openSection, model::openAccount,
+                            )
+                            ShowScreen(
+                                show = item,
+                                details = state.details,
+                                episodes = state.episodes,
+                                progress = remember(state.changes) { { model.progress(it) } },
+                                favourite = favourite,
+                                onSeason = model::openSeason,
+                                onEpisode = model::open,
+                                onFavourite = { model.toggleFavourite(item) },
+                                onRetry = model::loadDetails,
+                            )
+                        }
                     }
                 }
 
@@ -93,6 +108,10 @@ fun App(model: AppViewModel) {
                     BackHandler { model.backToLists() }
                     AccountScreen(
                         onBack = model::backToLists,
+                        onRefresh = {
+                            model.backToLists()
+                            model.refresh()
+                        },
                         onChangeLogin = model::changeLogin,
                         onLogOut = {
                             model.logOut()
@@ -106,6 +125,8 @@ fun App(model: AppViewModel) {
                     if (item.kind == Kind.Channel) {
                         PlayerScreen(
                             channel = item,
+                            nearby = remember(item, state.browse.items) { state.nearby() },
+                            onWatched = model::watched,
                             streams = model::streams,
                             onSwitch = model::switchChannel,
                             onClose = model::stopPlaying,
@@ -114,8 +135,10 @@ fun App(model: AppViewModel) {
                         // A new episode starts with a clean slate.
                         key(item.id) {
                             VideoScreen(
-                                item = item,
-                                title = if (item.kind == Kind.Episode) state.opened?.name else null,
+                                title = state.opened?.takeIf { item.kind == Kind.Episode }
+                                    ?.let { episodeTitle(it.name, item) } ?: item.name,
+                                place = state.opened?.takeIf { item.kind == Kind.Episode }
+                                    ?.let { episodePlace(it, state.episodes.category, item) },
                                 startAt = state.startAt,
                                 hasNext = remember { model.nextEpisode() != null },
                                 streams = { model.streams(item) },
@@ -130,3 +153,11 @@ fun App(model: AppViewModel) {
         }
     }
 }
+
+/** "Some show, season 2 episode 3" */
+private fun episodePlace(show: Item, season: Category?, episode: Item) = listOfNotNull(
+    show.name,
+    listOfNotNull(
+        season?.name?.lowercase(), episode.number?.let { "episode $it" },
+    ).joinToString(" ").ifEmpty { null },
+).joinToString(", ")

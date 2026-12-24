@@ -11,13 +11,21 @@ import androidx.media3.common.util.UnstableApi
 import java.util.Locale
 
 /** One audio or subtitle track the viewer can pick. */
-class TrackChoice(val label: String, val selected: Boolean, val select: (Player) -> Unit)
+class TrackChoice(
+    val label: String,
+    val selected: Boolean,
+    /** The language alone, where it is known. */
+    val short: String = label,
+    val select: (Player) -> Unit,
+)
 
 /** The audio or subtitle tracks this TV can play, plus "Off" for subtitles. */
 fun Tracks.choices(type: Int): List<TrackChoice> {
     val found = groups.filter { it.type == type }.flatMap { group ->
         (0 until group.length).filter { group.isTrackSupported(it) }.map { index ->
-            TrackChoice(group.getTrackFormat(index).describe(), group.isTrackSelected(index)) {
+            val format = group.getTrackFormat(index)
+            val label = format.describe()
+            TrackChoice(label, group.isTrackSelected(index), format.languageName() ?: label) {
                 it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(type, false)
                     .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
@@ -42,9 +50,11 @@ fun Tracks.unplayable(type: Int): String? {
     return ofType.map { formatName(it.getTrackFormat(0)) }.distinct().joinToString(", ")
 }
 
+private fun Format.languageName() = language?.takeIf { it != C.LANGUAGE_UNDETERMINED }
+    ?.let { Locale.forLanguageTag(it).getDisplayLanguage(Locale.ENGLISH) }
+    ?.takeIf { it.isNotBlank() }
+
 private fun Format.describe(): String {
-    val language = language?.takeIf { it != C.LANGUAGE_UNDETERMINED }
-        ?.let { Locale.forLanguageTag(it).getDisplayLanguage(Locale.ENGLISH) }
     val sound = when {
         channelCount == Format.NO_VALUE -> null
         channelCount == 1 -> "mono"
@@ -54,7 +64,7 @@ private fun Format.describe(): String {
         else -> "$channelCount channels"
     }
     val kind = if (sound == null) null else formatName(this)
-    return listOfNotNull(language, label, kind, sound).distinct().joinToString(" · ")
+    return listOfNotNull(languageName(), label, kind, sound).distinct().joinToString(" · ")
         .ifEmpty { "Unknown language" }
 }
 

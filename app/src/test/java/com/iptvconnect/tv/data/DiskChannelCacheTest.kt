@@ -43,7 +43,7 @@ class DiskChannelCacheTest {
 
     @Test
     fun `sections with the same category id are kept apart`() {
-        val films = listOf(Item("10", "Film", null, null, Kind.Film, "mkv"))
+        val films = listOf(Item("10", "Film", null, null, Kind.Film, "mkv", "1999", added = 5L, category = "7"))
         cache().save(live, news, channels)
         cache().save(Section.Films, news, films)
         assertEquals(channels, cache().items(live, news)?.value)
@@ -80,6 +80,13 @@ class DiskChannelCacheTest {
         assertFalse(folder.exists())
         cache.save(live, news, channels) // a request that finishes after logging out
         assertFalse(folder.exists())
+    }
+
+    @Test
+    fun `counts are kept per section`() {
+        cache().saveCounts(live, mapOf("1" to 42, "æ" to 0))
+        assertEquals(mapOf("1" to 42, "æ" to 0), cache().counts(live))
+        assertEquals(emptyMap<String, Int>(), cache().counts(Section.Films))
     }
 
     @Test

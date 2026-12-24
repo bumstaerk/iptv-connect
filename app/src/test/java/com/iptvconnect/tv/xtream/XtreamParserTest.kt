@@ -130,21 +130,33 @@ class XtreamParserTest {
     fun `films and shows keep their own ids, posters and file types`() {
         val films = XtreamParser.films(
             """[{"stream_id":"5","name":"A","stream_icon":"http://img.example/a.jpg",
-                "container_extension":"MKV","num":9},
-                {"stream_id":6,"name":"B","container_extension":"../x"},
+                "container_extension":"MKV","num":9,"added":"1700000000","category_id":"3"},
+                {"stream_id":6,"name":"B (2004)","container_extension":"../x","added":""},
                 {"series_id":7,"name":"Not a film"}]""".byteInputStream(),
         )
         assertEquals(
             listOf(
-                Item("5", "A", null, "http://img.example/a.jpg", Kind.Film, "mkv"),
-                Item("6", "B", kind = Kind.Film),
+                Item(
+                    "5", "A", null, "http://img.example/a.jpg", Kind.Film, "mkv",
+                    added = 1_700_000_000, category = "3",
+                ),
+                Item("6", "B (2004)", kind = Kind.Film, year = "2004"),
             ),
             films,
         )
         val shows = XtreamParser.shows(
-            """[{"series_id":7,"name":"C","cover":"https://img.example/c.jpg"}]""".byteInputStream(),
+            """[{"series_id":7,"name":"C","cover":"https://img.example/c.jpg",
+                "releaseDate":"2011-04-17","last_modified":1600000000}]""".byteInputStream(),
         )
-        assertEquals(listOf(Item("7", "C", null, "https://img.example/c.jpg", Kind.Show)), shows)
+        assertEquals(
+            listOf(
+                Item(
+                    "7", "C", null, "https://img.example/c.jpg", Kind.Show,
+                    year = "2011", added = 1_600_000_000,
+                ),
+            ),
+            shows,
+        )
     }
 
     @Test
@@ -161,6 +173,18 @@ class XtreamParserTest {
             details("""{"info":{"description":"Text","releaseDate":"1 May 2004","rating":"0",
                 "duration":"01:02:03"}}"""),
         )
+        listOf(
+            """["http://img.example/b.jpg","http://img.example/c.jpg"]""",
+            """["", null, "http://img.example/b.jpg"]""",
+            "\"http://img.example/b.jpg\"",
+        ).forEach {
+            assertEquals(
+                it, "http://img.example/b.jpg", details("""{"info":{"backdrop_path":$it}}""").backdrop,
+            )
+        }
+        listOf("[]", "null", "\"\"", "[\"/abc.jpg\"]", "{}").forEach {
+            assertEquals(it, null, details("""{"info":{"backdrop_path":$it}}""").backdrop)
+        }
         assertEquals(Details(minutes = 45), details("""{"info":{"episode_run_time":"45","plot":""}}"""))
         listOf("""{"info":[],"movie_data":[]}""", """{"info":null}""", "{}")
             .forEach { assertEquals(it, Details(), details(it)) }
@@ -173,14 +197,14 @@ class XtreamParserTest {
             """{"info":{"plot":"P"},"seasons":[],"episodes":{
             "10":[{"id":"101","episode_num":1,"title":"Ten one"}],
             "2":[{"id":22,"episode_num":"2","title":"Two two","container_extension":"mp4",
-                  "season":2,"info":{"movie_image":"http://img.example/22.jpg"}},
+                  "season":2,"info":{"movie_image":"http://img.example/22.jpg","duration":"00:47:10"}},
                  {"id":21,"episode_num":1,"title":"","info":[]}, null, {"title":"No id"}]}}""",
         ).seasons
         assertEquals(listOf(2, 10), keyed.map { it.number })
         assertEquals(
             listOf(
                 Item("21", "Episode 1", 1, kind = Kind.Episode),
-                Item("22", "Two two", 2, "http://img.example/22.jpg", Kind.Episode, "mp4"),
+                Item("22", "Two two", 2, "http://img.example/22.jpg", Kind.Episode, "mp4", minutes = 47),
             ),
             keyed[0].episodes,
         )

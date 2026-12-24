@@ -3,7 +3,9 @@ package com.iptvconnect.tv
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.iptvconnect.tv.data.ChannelCache
+import com.iptvconnect.tv.data.Library
 import com.iptvconnect.tv.data.LoginStore
+import com.iptvconnect.tv.data.OwnList
 import com.iptvconnect.tv.data.Progress
 import com.iptvconnect.tv.data.ProgressStore
 import com.iptvconnect.tv.data.Saved
@@ -53,9 +55,35 @@ data class Browse(
     val itemsRefresh: Refresh = Refresh.None,
     /** The item opened last. */
     val item: Item? = null,
+    /** How much is in each category, by id, where that is known. */
+    val counts: Map<String, Int> = emptyMap(),
 ) {
     val list: List<Item> get() = (items as? Load.Ready)?.value.orEmpty()
 }
+
+/** Categories the app adds itself, above the provider's. */
+object Special {
+    val Favourites = Category("app:favourites", "Favourites")
+    val Recent = Category("app:recent", "Recent")
+    val Continue = Category("app:continue", "Continue")
+    val New = Category("app:new", "New")
+
+    fun of(section: Section) = when (section) {
+        Section.Live -> listOf(Favourites, Recent)
+        Section.Films, Section.Shows -> listOf(Continue, Favourites, New)
+    }
+
+    /** The viewer's own list behind a category; null for [New] and the provider's. */
+    fun ownList(category: Category?) = when (category) {
+        Favourites -> OwnList.Favourites
+        Recent -> OwnList.Recent
+        Continue -> OwnList.Continue
+        else -> null
+    }
+}
+
+/** The channels the arrows lead to, in the order of the list. */
+data class Nearby(val above: List<Item> = emptyList(), val below: List<Item> = emptyList())
 
 data class AppState(
     val screen: Screen,
@@ -72,15 +100,30 @@ data class AppState(
     val playing: Item? = null,
     /** Where to start [playing], for a film or episode. */
     val startAt: Long = 0,
-    /** Goes up when watch progress changes, so what shows it is drawn again. */
-    val progressChanges: Int = 0,
+    /** Goes up with watch progress and favourites, so what shows them is drawn again. */
+    val changes: Int = 0,
 ) {
     val browse: Browse get() = lists[section] ?: Browse()
+
+    /** Up to two channels on each side of the one playing, going round at the ends. */
+    fun nearby(): Nearby {
+        val list = browse.list
+        val current = list.indexOfFirst { it.id == playing?.id }
+        if (current < 0) return Nearby()
+        // In a very short list, don't show the same channel on both sides.
+        val below = (list.size / 2).coerceAtMost(2)
+        val above = (list.size - 1 - below).coerceIn(0, 2)
+        return Nearby(
+            (-above..-1).map { list[(current + it).mod(list.size)] },
+            (1..below).map { list[(current + it).mod(list.size)] },
+        )
+    }
 }
 
 class AppViewModel(
     private val store: LoginStore,
     private val progress: ProgressStore,
+    private val library: Library,
     private val openCache: () -> ChannelCache,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val createSource: (XtreamLogin) -> ChannelSource,
@@ -91,6 +134,8 @@ class AppViewModel(
     private var connectJob: Job? = null
     /** One request per list at a time; a new one replaces the old. */
     private val jobs = mutableMapOf<String, Job>()
+    /** Lists saved before this are old, however recent. */
+    private var refreshedAt = 0L
 
     private val _state: MutableStateFlow<AppState>
     val state: StateFlow<AppState>
@@ -124,7 +169,12 @@ class AppViewModel(
             try {
                 val candidate = createSource(login)
                 candidate.connect()
-                forget()
+                val before = store.load()
+                forgetLists()
+                // A new password doesn't make it someone else's account.
+                if (before?.server != login.server || before.username != login.username) {
+                    forgetWatching()
+                }
                 store.save(login)
                 source = candidate
                 _state.value = AppState(Screen.Browse, login, sections = candidate.sections)
@@ -142,7 +192,8 @@ class AppViewModel(
     fun logOut() {
         connectJob?.cancel()
         store.clear()
-        forget()
+        forgetLists()
+        forgetWatching()
         source = null
         _state.value = AppState(Screen.Login, login = null)
     }
@@ -152,26 +203,34 @@ class AppViewModel(
 
     fun leaveLogin() {
         connectJob?.cancel()
-        _state.update { it.copy(screen = Screen.Browse, connecting = false, loginError = null) }
+        _state.update { it.copy(connecting = false, loginError = null) }
+        backToLists()
     }
 
-    /** Lists and watch progress belong to one login. */
-    private fun forget() {
+    /** Lists, watch progress and favourites belong to one account. */
+    private fun forgetLists() {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         cache.discard()
         cache = openCache()
+    }
+
+    private fun forgetWatching() {
         progress.clear()
+        library.clear()
     }
 
     // ---- Lists ----
 
     fun openSection(section: Section) {
         _state.update { it.copy(section = section) }
+        backToLists()
         loadCategories()
     }
 
+    /** Fetches the open lists again now, and the others when they are opened. */
     fun refresh() {
+        refreshedAt = System.currentTimeMillis()
         loadCategories(force = true)
         _state.value.browse.category?.let { loadItems(it, force = true) }
     }
@@ -180,7 +239,10 @@ class AppViewModel(
         val from = source ?: return
         val saved = cache
         val section = _state.value.section
+        showOwnLists()
         replaceJob("$section") {
+            val counts = withContext(io) { saved.counts(section) }
+            update(section) { it.copy(counts = counts + it.counts) }
             load(
                 force = force,
                 shown = browse(section).categories,
@@ -202,21 +264,104 @@ class AppViewModel(
     }
 
     private fun loadItems(category: Category, force: Boolean = false) {
+        if (Special.ownList(category) != null) return showOwnLists()
         val from = source ?: return
         val saved = cache
         val section = _state.value.section
+        // What is new has to be picked from everything there is.
+        val all = from.everything(section)
+        val real = if (category == Special.New) all else category
         replaceJob("$section items") {
             load(
                 force = force,
                 shown = browse(section).items,
-                read = { saved.items(section, category) },
-                fetch = { from.items(section, category) },
-                write = { saved.save(section, category, it) },
+                read = { saved.items(section, real) },
+                fetch = { from.items(section, real) },
+                write = { list ->
+                    saved.save(section, real, list)
+                    val counts = saved.counts(section) + (real.id to list.size) +
+                        if (real == all) countByCategory(list) else emptyMap()
+                    saved.saveCounts(section, counts)
+                    update(section) { it.copy(counts = it.counts + counts) }
+                },
+                pick = { if (category == Special.New) newest(it) else it },
             ) { list, refresh ->
                 update(section) { it.copy(items = list, itemsRefresh = refresh) }
+                if (list is Load.Ready) {
+                    val size = list.value.size
+                    update(section) { it.copy(counts = it.counts + (category.id to size)) }
+                    if (section == Section.Films) adoptUnfinished(list.value)
+                }
             }
         }
     }
+
+    private fun countByCategory(items: List<Item>): Map<String, Int> =
+        items.mapNotNull { it.category }.groupingBy { it }.eachCount()
+
+    private fun newest(items: List<Item>) =
+        items.filter { it.added != null }.sortedByDescending { it.added }.take(NEW_ITEMS)
+
+    // ---- The viewer's own lists ----
+
+    fun isFavourite(item: Item) = library.contains(item.section, OwnList.Favourites, item)
+
+    fun toggleFavourite(item: Item) {
+        val section = item.section
+        if (isFavourite(item)) {
+            // In the list of favourites the row goes away, so its neighbour gets the focus.
+            val list = browse(section).list
+            val index = list.indexOfFirst { it.id == item.id }
+            if (browse(section).category == Special.Favourites && index >= 0) {
+                val neighbour = list.getOrNull(index + 1) ?: list.getOrNull(index - 1)
+                update(section) { it.copy(item = neighbour) }
+            }
+            library.remove(section, OwnList.Favourites, item)
+        } else {
+            library.add(section, OwnList.Favourites, item)
+        }
+        changed()
+        showOwnLists()
+    }
+
+    /** A channel counts as watched after a while, not when someone passes it. */
+    fun watched(channel: Item) = library.add(Section.Live, OwnList.Recent, channel)
+
+    /** Version 0.3 remembered how far a film was watched, but not which film it was. */
+    private fun adoptUnfinished(films: List<Item>) {
+        val listed = library.items(Section.Films, OwnList.Continue)
+        val missing = progress.unfinishedFilms() - listed.map { it.id }.toSet()
+        if (missing.isEmpty()) return
+        val found = films.filter { it.id in missing }
+        if (found.isEmpty()) return
+        library.set(Section.Films, OwnList.Continue, listed + found)
+        showOwnLists()
+    }
+
+    /** Brings the viewer's own lists of the open section up to date. */
+    private fun showOwnLists() {
+        val section = _state.value.section
+        val lists = Special.of(section).mapNotNull { category ->
+            Special.ownList(category)?.let { category.id to library.items(section, it) }
+        }.toMap()
+        update(section) { browse ->
+            val open = lists[browse.category?.id]
+            browse.copy(
+                counts = browse.counts + lists.mapValues { it.value.size },
+                items = if (open != null) Load.Ready(open) else browse.items,
+                itemsRefresh = if (open != null) Refresh.None else browse.itemsRefresh,
+            )
+        }
+    }
+
+    private val Item.section
+        get() = when (kind) {
+            Kind.Channel -> Section.Live
+            Kind.Film -> Section.Films
+            Kind.Show, Kind.Episode -> Section.Shows
+        }
+
+    private fun changed() = _state.update { it.copy(changes = it.changes + 1) }
 
     /** Shows the saved list at once and replaces it when a fresh one arrives, if it is old. */
     private suspend fun <T> load(
@@ -225,18 +370,21 @@ class AppViewModel(
         read: () -> Saved<List<T>>?,
         fetch: suspend () -> List<T>,
         write: (List<T>) -> Unit,
+        pick: (List<T>) -> List<T> = { it },
         show: (Load<List<T>>, Refresh) -> Unit,
     ) {
         if (shown !is Load.Ready) show(Load.Loading, Refresh.None)
         val saved = withContext(io) { read() }
-        val known = (shown as? Load.Ready) ?: saved?.let { Load.Ready(it.value) }
-        if (known != null && !force && saved != null && saved.ageMillis in 0..FRESH_MILLIS) {
+        val known = (shown as? Load.Ready)
+            ?: saved?.let { Load.Ready(withContext(io) { pick(it.value) }) }
+        val oldest = minOf(FRESH_MILLIS, System.currentTimeMillis() - refreshedAt)
+        if (known != null && !force && saved != null && saved.ageMillis in 0..oldest) {
             return show(known, Refresh.None)
         }
         if (known != null) show(known, Refresh.Running)
         try {
             val fresh = fetch()
-            show(Load.Ready(fresh), Refresh.None)
+            show(Load.Ready(withContext(io) { pick(fresh) }), Refresh.None)
             withContext(io) { write(fresh) }
         } catch (e: SourceException) {
             if (known != null) show(known, Refresh.Failed(e)) else show(Load.Failed(e), Refresh.None)
@@ -267,6 +415,10 @@ class AppViewModel(
                 val details = from.details(item)
                 _state.update {
                     it.copy(details = Load.Ready(details), episodes = whereLeftOff(details.seasons))
+                }
+                val started = _state.value.episodes.item?.let { progress.get(it)?.watched != true }
+                if (started == true && !library.contains(Section.Shows, OwnList.Continue, item)) {
+                    library.add(Section.Shows, OwnList.Continue, item)
                 }
             } catch (e: SourceException) {
                 _state.update { it.copy(details = Load.Failed(e)) }
@@ -310,8 +462,21 @@ class AppViewModel(
     fun saveProgress(item: Item, position: Long, duration: Long) {
         // Looking in for a moment doesn't count, and must not replace the real position.
         if (duration > 0 && position >= MIN_PROGRESS_MILLIS) {
-            progress.set(item, Progress(position, duration))
-            _state.update { it.copy(progressChanges = it.progressChanges + 1) }
+            val reached = Progress(position, duration)
+            progress.set(item, reached)
+            keepForLater(item, finished = reached.watched)
+            changed()
+        }
+    }
+
+    /** A show goes on after an episode, until the last one. */
+    private fun keepForLater(item: Item, finished: Boolean) {
+        val section = item.section
+        val entry = if (item.kind == Kind.Episode) _state.value.opened ?: return else item
+        if (finished && (item.kind == Kind.Film || nextEpisode(item) == null)) {
+            library.remove(section, OwnList.Continue, entry)
+        } else {
+            library.add(section, OwnList.Continue, entry)
         }
     }
 
@@ -342,14 +507,13 @@ class AppViewModel(
         state.copy(playing = next).with(state.section) { it.copy(item = next) }
     }
 
-    /** The episode after the one playing, also across seasons. */
-    fun nextEpisode(): Item? {
+    /** The episode after [item], also across seasons. */
+    fun nextEpisode(item: Item? = _state.value.playing): Item? {
         val state = _state.value
         val seasons = (state.details as? Load.Ready)?.value?.seasons.orEmpty()
         val all = seasons.flatMap { it.episodes }
-        val current = all.indexOfFirst { it.id == state.playing?.id }
-        return if (state.playing?.kind == Kind.Episode && current >= 0) all.getOrNull(current + 1)
-        else null
+        val current = all.indexOfFirst { it.id == item?.id }
+        return if (item?.kind == Kind.Episode && current >= 0) all.getOrNull(current + 1) else null
     }
 
     fun playNextEpisode() {
@@ -360,11 +524,15 @@ class AppViewModel(
     }
 
     /** Back to the page the player was opened from. */
-    fun stopPlaying() = show(
-        if (_state.value.playing?.kind == Kind.Channel) Screen.Browse else Screen.Details,
-    )
+    fun stopPlaying() {
+        if (_state.value.playing?.kind == Kind.Channel) backToLists() else show(Screen.Details)
+    }
 
-    fun backToLists() = show(Screen.Browse)
+    fun backToLists() {
+        // Only now, so the list doesn't change order while someone moves through it.
+        showOwnLists()
+        show(Screen.Browse)
+    }
 
     suspend fun streams(item: Item): List<Stream> = source?.streams(item).orEmpty()
 
@@ -388,5 +556,6 @@ class AppViewModel(
     private companion object {
         const val FRESH_MILLIS = 60 * 60 * 1000L
         const val MIN_PROGRESS_MILLIS = 30_000L
+        const val NEW_ITEMS = 120
     }
 }

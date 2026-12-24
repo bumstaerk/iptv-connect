@@ -6,14 +6,18 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -21,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -32,29 +37,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
-import androidx.tv.material3.Card
-import androidx.tv.material3.ListItem
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Text
+import androidx.compose.ui.platform.LocalDensity
 import com.iptvconnect.tv.Browse
 import com.iptvconnect.tv.Load
+import com.iptvconnect.tv.Special
+import com.iptvconnect.tv.data.Progress
 import com.iptvconnect.tv.source.Category
 import com.iptvconnect.tv.source.Item
-import com.iptvconnect.tv.source.Kind
+import com.iptvconnect.tv.source.Section
 
 /** Remembers how far every list was scrolled, also while another screen is open. */
 class ListPositions {
@@ -66,33 +71,45 @@ class ListPositions {
 }
 
 /**
- * Categories (or seasons) next to what is in the open one: rows for channels and episodes, posters
- * for films and shows. [screenHasFocus] tells whether the remote has anything to act on at all.
+ * Categories next to what is in the open one: rows with a [preview] for channels, posters for films
+ * and shows. [screenHasFocus] tells whether the remote has anything to act on at all.
  */
 @Composable
 fun Lists(
-    name: String,
+    section: Section,
     browse: Browse,
     categories: List<Category>,
     positions: ListPositions,
     screenHasFocus: () -> Boolean,
+    progress: (Item) -> Progress?,
     onCategory: (Category) -> Unit,
     onItem: (Item) -> Unit,
-    modifier: Modifier = Modifier,
-    categoryWidth: Dp = 250.dp,
-    mark: (Item) -> String? = { null },
+    onFavourite: (Item) -> Unit,
+    preview: @Composable (Item) -> Unit,
 ) {
+    val name = section.name
     val categoryList = positions.list(name)
     val itemList = positions.list("$name/${browse.category?.id}")
     val itemGrid = positions.grid("$name/${browse.category?.id}")
+    val posters = section != Section.Live
     val currentCategory = remember { FocusRequester() }
     val currentItem = remember { FocusRequester() }
     val retry = remember { FocusRequester() }
     var inItems by remember { mutableStateOf(false) }
+    // Where focus was last, which still holds when the row that had it is gone.
+    var wasInItems by remember { mutableStateOf(browse.item != null) }
     // Set when a category is chosen, so focus follows once its contents have arrived.
     var enterItems by remember { mutableStateOf(browse.item != null) }
-    val focusCategory =
-        categories.firstOrNull { it.id == browse.category?.id }?.id ?: categories.first().id
+    // Without an open category: the viewer's own list if there is anything in it, or the
+    // provider's first category.
+    val focusCategory = remember(browse.category, categories) {
+        val own = categories.firstOrNull {
+            Special.ownList(it) != null && (browse.counts[it.id] ?: 0) > 0
+        }
+        val theirs = categories.firstOrNull { it !in Special.of(section) }
+        (categories.firstOrNull { it.id == browse.category?.id } ?: own ?: theirs
+            ?: categories.first()).id
+    }
 
     suspend fun focusOnCategory() {
         // Focus can only go to a row that is on screen, so scroll there first.
@@ -108,10 +125,9 @@ fun Lists(
                 if (items.value.isNotEmpty()) {
                     val index = items.value.indexOfFirst { it.id == browse.item?.id }
                         .coerceAtLeast(0)
-                    if (items.value[index].hasPoster) itemGrid.showItem(index)
-                    else itemList.showItem(index)
+                    if (posters) itemGrid.showItem(index) else itemList.showItem(index)
                     currentItem.requestFocus()
-                } else if (!screenHasFocus()) {
+                } else {
                     focusOnCategory()
                 }
                 // Last, because changing it restarts this effect.
@@ -125,10 +141,21 @@ fun Lists(
         }
     }
 
+    // A favourite that is removed takes the focus with it; its neighbour gets it.
+    var removed by remember { mutableStateOf<Item?>(null) }
+    LaunchedEffect(browse.items, removed) {
+        if (removed != null && browse.list.none { it.id == removed?.id }) {
+            removed = null
+            enterItems = true
+        }
+    }
+
     // A refresh can remove the very row that has focus; don't leave the remote with nowhere to go.
     LaunchedEffect(browse.items, categories) {
         withFrameNanos { }
-        if (!screenHasFocus() && !enterItems) focusOnCategory()
+        if (!screenHasFocus() && !enterItems) {
+            if (wasInItems && browse.list.isNotEmpty()) enterItems = true else focusOnCategory()
+        }
     }
 
     // Back goes from the items to the categories first.
@@ -141,80 +168,147 @@ fun Lists(
         }
     }
 
-    Row(modifier) {
-        LazyColumn(
-            state = categoryList,
-            modifier = Modifier
-                .width(categoryWidth)
-                .fillMaxHeight()
-                .focusRestorer(currentCategory)
-                .focusGroup(),
-            contentPadding = PaddingValues(vertical = 28.dp, horizontal = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            items(categories, key = { it.id }) { category ->
-                ListItem(
-                    selected = category.id == browse.category?.id,
-                    onClick = {
-                        enterItems = true
-                        onCategory(category)
-                    },
-                    headlineContent = { OneLine(category.name) },
-                    modifier = if (category.id == focusCategory) {
-                        Modifier.focusRequester(currentCategory)
-                    } else {
-                        Modifier
-                    },
-                )
-            }
+    LazyColumn(
+        state = categoryList,
+        modifier = Modifier
+            .padding(start = 32.px)
+            .width(330.px)
+            .fillMaxHeight()
+            .onFocusChanged { if (it.hasFocus) wasInItems = false }
+            .focusRestorer(currentCategory)
+            .focusGroup(),
+        contentPadding = PaddingValues(vertical = 54.px),
+        verticalArrangement = Arrangement.spacedBy(6.px),
+    ) {
+        items(categories, key = { it.id }) { category ->
+            CategoryRow(
+                category,
+                count = browse.counts[category.id],
+                open = category.id == browse.category?.id,
+                onClick = {
+                    enterItems = true
+                    onCategory(category)
+                },
+                modifier = if (category.id == focusCategory) {
+                    Modifier.focusRequester(currentCategory)
+                } else {
+                    Modifier
+                },
+            )
         }
+    }
 
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .padding(start = 16.dp)
-                .onFocusChanged { inItems = it.hasFocus }
-                .focusGroup(),
-        ) {
+    // Read only by the preview, so moving through the channels doesn't redraw the lists.
+    val focused = remember(browse.items) { mutableStateOf<Item?>(null) }
+
+    Row(
+        Modifier
+            .padding(start = 30.px)
+            .fillMaxSize()
+            .onFocusChanged {
+                inItems = it.hasFocus
+                if (it.hasFocus) wasInItems = true
+            }
+            .focusGroup(),
+    ) {
+        Column(if (posters) Modifier.fillMaxSize() else Modifier.width(650.px).fillMaxHeight()) {
+            Words(
+                browse.category?.name ?: section.title, 56,
+                Modifier.padding(start = if (posters) 24.px else 20.px, top = 54.px, end = 60.px)
+                    .height(64.px).wrapContentHeight(unbounded = true),
+                weight = 700, family = Condensed, lineHeight = 64f / 56,
+            )
             when (val items = browse.items) {
                 Load.Idle -> Message("Choose a category.")
                 Load.Loading -> Message("Loading…")
                 is Load.Failed -> Column(
-                    Modifier.padding(28.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    Modifier.padding(start = 24.px, top = 16.px, end = 24.px),
+                    verticalArrangement = Arrangement.spacedBy(28.px),
                 ) {
-                    Text(items.error.userMessage())
-                    Button(
+                    Words(items.error.userMessage(), 32, weight = 600, lines = 5)
+                    BigButton(
+                        "Try again",
                         onClick = {
                             browse.category?.let {
                                 enterItems = true
                                 onCategory(it)
                             }
                         },
-                        modifier = Modifier.focusRequester(retry),
-                    ) { Text("Try again") }
+                        Modifier.focusRequester(retry),
+                    )
                 }
                 is Load.Ready -> if (items.value.isEmpty()) {
-                    Message("There is nothing here.")
+                    Message(emptyText(section, browse.category))
                 } else {
                     val target = items.value.firstOrNull { it.id == browse.item?.id }
                         ?: items.value.first()
                     val focusOn = { item: Item ->
                         if (item === target) Modifier.focusRequester(currentItem) else Modifier
                     }
-                    if (target.hasPoster) {
-                        Posters(items.value, itemGrid, currentItem, focusOn, onItem)
+                    if (posters) {
+                        Posters(items.value, itemGrid, currentItem, focusOn, progress, onItem)
                     } else {
-                        Rows(items.value, browse.item, itemList, currentItem, focusOn, mark, onItem)
+                        Rows(
+                            items.value, browse.item, itemList, currentItem, focusOn,
+                            { focused.value = it }, onItem,
+                            onFavourite = {
+                                if (browse.category == Special.Favourites) removed = it
+                                onFavourite(it)
+                            },
+                        )
                     }
                 }
+            }
+        }
+        if (!posters) {
+            Box(Modifier.padding(start = 46.px, top = 54.px).width(608.px)) {
+                val fallback = browse.list.firstOrNull { it.id == browse.item?.id }
+                    ?: browse.list.firstOrNull()
+                PreviewOf({ focused.value ?: fallback }, preview)
             }
         }
     }
 }
 
-private val Item.hasPoster get() = kind == Kind.Film || kind == Kind.Show
+@Composable
+private fun PreviewOf(item: () -> Item?, preview: @Composable (Item) -> Unit) {
+    item()?.let { preview(it) }
+}
+
+private fun emptyText(section: Section, category: Category?) = when (category) {
+    Special.Favourites -> when (section) {
+        Section.Live -> "No favourites yet. Hold OK on a channel to add it."
+        Section.Films -> "No favourites yet. Open a film to add it."
+        Section.Shows -> "No favourites yet. Open a show to add it."
+    }
+    Special.Recent -> "Channels you watch will show up here."
+    Special.Continue ->
+        if (section == Section.Films) "Films you haven't finished will show up here."
+        else "Shows you are watching will show up here."
+    Special.New -> "The provider doesn't say when things were added."
+    else -> "There is nothing here."
+}
+
+@Composable
+private fun CategoryRow(
+    category: Category,
+    count: Int?,
+    open: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) = Pressable(onClick, modifier.fillMaxWidth().height(76.px), current = open) { focused ->
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.px),
+        horizontalArrangement = Arrangement.spacedBy(12.px),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Words(
+            category.name, 32, Modifier.weight(1f),
+            if (open) Palette.text(focused) else Palette.quiet(focused), if (open) 700 else 500,
+        )
+        if (count != null) Words("$count", 26, color = Palette.quiet(focused), weight = 500)
+    }
+}
 
 @Composable
 private fun Rows(
@@ -223,25 +317,36 @@ private fun Rows(
     list: LazyListState,
     current: FocusRequester,
     focusOn: (Item) -> Modifier,
-    mark: (Item) -> String?,
+    onFocused: (Item) -> Unit,
     onItem: (Item) -> Unit,
+    onFavourite: (Item) -> Unit,
 ) {
     LazyColumn(
         state = list,
-        modifier = Modifier.focusRestorer(current).focusGroup(),
-        contentPadding = PaddingValues(vertical = 28.dp, horizontal = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.padding(top = 16.px).focusRestorer(current).focusGroup(),
+        contentPadding = PaddingValues(bottom = 54.px),
+        verticalArrangement = Arrangement.spacedBy(6.px),
     ) {
         items(items, { it.id }, { "row" }) { item ->
-            val marked = mark(item)
-            ListItem(
-                selected = item.id == last?.id,
+            Pressable(
                 onClick = { onItem(item) },
-                headlineContent = { OneLine(item.name) },
-                leadingContent = { NumberAndLogo(item) },
-                trailingContent = marked?.let { { Text(it) } },
-                modifier = focusOn(item),
-            )
+                focusOn(item)
+                    .fillMaxWidth()
+                    .height(94.px)
+                    .onFocusChanged { if (it.isFocused) onFocused(item) },
+                onHold = { onFavourite(item) },
+                current = item.id == last?.id,
+            ) { focused ->
+                Row(
+                    Modifier.padding(start = 2.px, end = 22.px),
+                    horizontalArrangement = Arrangement.spacedBy(20.px),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BigNumber(item.number, 44, 4, Palette.text(focused), Modifier.width(82.px))
+                    ChannelLogo(item)
+                    Words(item.name, 32, color = Palette.text(focused), weight = 600)
+                }
+            }
         }
     }
 }
@@ -253,12 +358,14 @@ private fun Posters(
     grid: LazyGridState,
     current: FocusRequester,
     focusOn: (Item) -> Modifier,
+    progress: (Item) -> Progress?,
     onItem: (Item) -> Unit,
 ) {
     var focused by remember { mutableIntStateOf(0) }
     fun isLaidOut(index: Int) = grid.layoutInfo.visibleItemsInfo.any { it.index == index }
+    val top = with(LocalDensity.current) { ABOVE_POSTERS.toPx() }
 
-    CompositionLocalProvider(LocalBringIntoViewSpec provides KeepNextRowVisible) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides remember(top) { RowAtTop(top) }) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(COLUMNS),
             state = grid,
@@ -275,46 +382,85 @@ private fun Posters(
                     }
                     it.type == KeyEventType.KeyDown && next in items.indices && !isLaidOut(next)
                 },
-            contentPadding = PaddingValues(vertical = 28.dp, horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(
+                start = 24.px, end = 60.px, top = ABOVE_POSTERS, bottom = 54.px,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(34.px),
+            verticalArrangement = Arrangement.spacedBy(28.px),
         ) {
             itemsIndexed(
                 items,
                 key = { _, item -> item.id },
                 contentType = { _, _ -> "poster" },
             ) { index, item ->
-                Card(
-                    onClick = { onItem(item) },
-                    modifier = focusOn(item)
-                        .fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused) focused = index },
-                ) {
-                    Poster(item, Modifier.fillMaxWidth().aspectRatio(2f / 3f))
-                    Text(
-                        item.name,
-                        Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                PosterCard(
+                    item, progress(item), { onItem(item) },
+                    focusOn(item).onFocusChanged { if (it.isFocused) focused = index },
+                )
             }
         }
     }
 }
 
-private const val COLUMNS = 4
+@Composable
+private fun PosterCard(
+    item: Item,
+    progress: Progress?,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier.onFocusChanged { focused = it.isFocused }.pressable(onClick)) {
+        Poster(
+            item,
+            Modifier
+                .fillMaxWidth()
+                .height(342.px)
+                .drawBehind {
+                    if (!focused) return@drawBehind
+                    // A ring of 8 pixels, 6 pixels away from the poster.
+                    val out = 10.px.toPx()
+                    drawRoundRect(
+                        Palette.Focus,
+                        Offset(-out, -out),
+                        Size(size.width + 2 * out, size.height + 2 * out),
+                        CornerRadius(22.px.toPx()),
+                        Stroke(8.px.toPx()),
+                    )
+                }
+                .clip(RoundedCornerShape(12.px)),
+        )
+        // Moves out of the ring's way without changing the height of the row.
+        Column(
+            Modifier.padding(top = 10.px, bottom = 6.px).offset(y = if (focused) 6.px else 0.px),
+            verticalArrangement = Arrangement.spacedBy(2.px),
+        ) {
+            Words(item.name, 28, weight = if (focused) 700 else 500)
+            val left = progress?.takeIf { !it.watched }
+            Words(
+                when {
+                    left != null -> left.left()
+                    progress != null -> "Watched"
+                    else -> item.year.orEmpty()
+                },
+                25, color = if (left != null) Palette.Progress else Palette.Quiet,
+            )
+        }
+    }
+}
 
-/** Scrolls so that the focused row is in the upper part and the one below it is on screen. */
+private const val COLUMNS = 5
+private val ABOVE_POSTERS = 28.px
+
+/** Keeps the focused row at the top, so that all of the next one is on screen too. */
 @OptIn(ExperimentalFoundationApi::class)
-private object KeepNextRowVisible : BringIntoViewSpec {
+private class RowAtTop(private val top: Float) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) =
-        offset - containerSize * 0.15f
+        offset - top
 }
 
 // Both wait for the item to be laid out before anything asks it to take focus.
-private suspend fun LazyListState.showItem(index: Int) {
+suspend fun LazyListState.showItem(index: Int) {
     if (index >= 0 && layoutInfo.visibleItemsInfo.none { it.index == index }) scrollToItem(index)
     withFrameNanos { }
 }
@@ -324,23 +470,3 @@ private suspend fun LazyGridState.showItem(index: Int) {
     withFrameNanos { }
 }
 
-@Composable
-private fun NumberAndLogo(item: Item) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            item.number?.toString().orEmpty(),
-            Modifier.width(52.dp).padding(end = 10.dp),
-            textAlign = TextAlign.End,
-            maxLines = 1,
-        )
-        ChannelLogo(item)
-    }
-}
-
-@Composable
-fun OneLine(text: String) = Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-
-@Composable
-fun Message(text: String) {
-    Text(text, Modifier.padding(28.dp), style = MaterialTheme.typography.bodyLarge)
-}

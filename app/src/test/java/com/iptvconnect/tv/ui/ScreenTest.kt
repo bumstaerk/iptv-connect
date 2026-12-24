@@ -1,6 +1,7 @@
 package com.iptvconnect.tv.ui
 
 import android.app.Application
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
@@ -24,7 +26,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.iptvconnect.tv.AppViewModel
 import com.iptvconnect.tv.data.DiskChannelCache
+import com.iptvconnect.tv.data.Library
 import com.iptvconnect.tv.data.LoginStore
+import com.iptvconnect.tv.data.OwnList
 import com.iptvconnect.tv.data.Progress
 import com.iptvconnect.tv.data.ProgressStore
 import com.iptvconnect.tv.source.Category
@@ -37,6 +41,7 @@ import com.iptvconnect.tv.source.ChannelSource
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.Stream
 import com.iptvconnect.tv.xtream.XtreamLogin
+import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertTrue
@@ -80,6 +85,12 @@ abstract class ScreenTest {
 
         override var sections = listOf(Section.Live, Section.Films, Section.Shows)
 
+        var nameOf: (String) -> String = { it }
+        var details: Details? = null
+        val listRequests = mutableListOf<String>()
+
+        override fun everything(section: Section) = Category("all", "Everything")
+
         override suspend fun connect() { failure?.let { throw it } }
 
         override suspend fun categories(section: Section): List<Category> {
@@ -93,6 +104,7 @@ abstract class ScreenTest {
 
         override suspend fun items(section: Section, category: Category): List<Item> {
             failure?.let { throw it }
+            listRequests += "$section ${category.id}"
             return when (section) {
                 Section.Live -> {
                     channelRequests++
@@ -101,7 +113,11 @@ abstract class ScreenTest {
                     }
                 }
                 Section.Films -> (1..size).map {
-                    Item("${category.id}-$it", "Film $it", null, logoOf(it), Kind.Film, "mkv")
+                    Item(
+                        "${category.id}-$it", nameOf("Film $it"), null, logoOf(it), Kind.Film, "mkv",
+                        year = "${1960 + it % 60}", added = 1_000L + it,
+                        category = if (it % 3 == 0) "1" else "2",
+                    )
                 }
                 Section.Shows -> (1..3).map { Item("$it", "Show $it", kind = Kind.Show) }
             }
@@ -109,12 +125,15 @@ abstract class ScreenTest {
 
         override suspend fun details(item: Item): Details {
             detailsFailure?.let { throw it }
+            details?.let { return it }
             return if (item.kind == Kind.Film) {
                 Details("Somebody loses a hat.", "1999", 95, "7.5", "Comedy")
             } else {
                 Details("People talk.", seasons = (1..2).map { season ->
                     Season(season, (1..3).map {
-                        Item("$season$it", "Part $season-$it", it, kind = Kind.Episode)
+                        Item(
+                            "$season$it", "Part $season-$it", it, kind = Kind.Episode, minutes = 45,
+                        )
                     })
                 })
             }
@@ -129,15 +148,28 @@ abstract class ScreenTest {
         override fun set(item: Item, progress: Progress) {
             saved["${item.kind} ${item.id}"] = progress
         }
+        override fun unfinishedFilms() =
+            saved.filter { it.key.startsWith("Film ") && !it.value.watched }
+                .keys.map { it.substringAfter(' ') }.toSet()
         override fun clear() = saved.clear()
     }
     protected val progress = MemoryProgress()
+
+    protected class MemoryLibrary : Library {
+        val saved = mutableMapOf<Pair<Section, OwnList>, List<Item>>()
+        override fun items(section: Section, list: OwnList) = saved[section to list].orEmpty()
+        override fun set(section: Section, list: OwnList, items: List<Item>) {
+            saved[section to list] = items
+        }
+        override fun clear() = saved.clear()
+    }
+    protected val library = MemoryLibrary()
 
     @Before
     fun useRemote() = InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
 
     protected fun launch() {
-        model = AppViewModel(store, progress, { cache }, Dispatchers.Unconfined) { source }
+        model = AppViewModel(store, progress, library, { cache }, Dispatchers.Unconfined) { source }
         screen.setContent { App(model) }
         screen.waitForIdle()
     }
@@ -146,6 +178,23 @@ abstract class ScreenTest {
         screen.onRoot().performKeyInput { pressKey(key) }
         screen.waitForIdle()
     }
+
+    /** Keeps OK down for longer than a press. */
+    protected fun holdOk() {
+        screen.onRoot().performKeyInput {
+            keyDown(Key.DirectionCenter)
+            advanceEventTime(800)
+            keyUp(Key.DirectionCenter)
+        }
+        screen.waitForIdle()
+    }
+
+    /** Written to the build folder, so the simulated screen can be looked at. */
+    protected fun picture(name: String) = File("build/screens").apply { mkdirs() }
+        .resolve("$name.png").outputStream().use {
+            screen.onRoot().captureToImage().asAndroidBitmap()
+                .compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
 
     protected fun back() {
         screen.runOnUiThread { screen.activity.onBackPressedDispatcher.onBackPressed() }

@@ -62,7 +62,7 @@ class XtreamSourceTest {
         val streams = source.streams(channels.single())
 
         assertEquals(listOf("News", "All channels"), categories.map { it.name })
-        assertEquals(listOf(Item("42", "Channel One")), channels)
+        assertEquals(listOf(Item("42", "Channel One", category = "3")), channels)
         assertEquals(listOf(StreamType.MpegTs, StreamType.Hls), streams.map { it.type })
         assertEquals(server.url("/live/demo/hidden-word/42.ts").toString(), streams[0].url)
 

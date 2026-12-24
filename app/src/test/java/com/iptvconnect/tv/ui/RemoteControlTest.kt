@@ -1,21 +1,17 @@
 package com.iptvconnect.tv.ui
 
-import android.graphics.Bitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,7 +20,6 @@ import com.iptvconnect.tv.data.PrivateLoginStore
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.Stream
 import com.iptvconnect.tv.source.StreamType
-import java.io.File
 import java.time.Duration
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -54,11 +49,7 @@ class RemoteControlTest : ScreenTest() {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `field labels stay readable when empty, focused and filled`() {
         launch()
-        // Written to the build folder so the simulated screen can be looked at.
-        val picture = screen.onRoot().captureToImage().asAndroidBitmap()
-        File("build/login-screen.png").outputStream().use {
-            picture.compress(Bitmap.CompressFormat.PNG, 100, it)
-        }
+        picture("login")
         val labels = listOf("Server address", "Username", "Password")
         val all = labels + "Example: http://example.com:8080"
         all.forEach(::assertReadable)
@@ -176,6 +167,8 @@ class RemoteControlTest : ScreenTest() {
         press(Key.DirectionCenter)
         focusIsOn("Back to the lists")
         press(Key.DirectionRight)
+        focusIsOn("Refresh the lists")
+        press(Key.DirectionRight)
         focusIsOn("Change login")
         press(Key.DirectionCenter)
         assertEquals(Screen.Login, model.state.value.screen)
@@ -192,9 +185,7 @@ class RemoteControlTest : ScreenTest() {
         focusIsOn("News 1")
         model.openAccount()
         focusIsOn("Back to the lists")
-        press(Key.DirectionRight)
-        press(Key.DirectionRight)
-        focusIsOn("Log out")
+        goTo("Log out", Key.DirectionRight)
         press(Key.DirectionCenter)
         assertEquals(Screen.Login, model.state.value.screen)
         assertEquals(null, model.state.value.login)

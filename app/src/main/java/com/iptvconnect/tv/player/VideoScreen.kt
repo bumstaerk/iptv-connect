@@ -7,14 +7,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,20 +38,20 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.C
-import androidx.tv.material3.Button
-import androidx.tv.material3.ListItem
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
-import androidx.tv.material3.Text
-import com.iptvconnect.tv.source.Item
 import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.Stream
-import com.iptvconnect.tv.ui.OneLine
+import com.iptvconnect.tv.ui.BigButton
+import com.iptvconnect.tv.ui.Condensed
+import com.iptvconnect.tv.ui.Note
+import com.iptvconnect.tv.ui.Palette
+import com.iptvconnect.tv.ui.Pressable
+import com.iptvconnect.tv.ui.ProgressBar
+import com.iptvconnect.tv.ui.Words
 import com.iptvconnect.tv.ui.clock
+import com.iptvconnect.tv.ui.px
 import com.iptvconnect.tv.ui.userMessage
 import kotlinx.coroutines.delay
 
@@ -65,8 +66,9 @@ private const val SETTLE_MILLIS = 400L
  */
 @Composable
 fun VideoScreen(
-    item: Item,
-    title: String?,
+    title: String,
+    /** Which show, season and episode; null for a film. */
+    place: String?,
     startAt: Long,
     hasNext: Boolean,
     streams: suspend () -> List<Stream>,
@@ -222,49 +224,50 @@ fun VideoScreen(
 
         val noSound = video?.tracks?.unplayable(C.TRACK_TYPE_AUDIO)
         if (status is PlayerStatus.Failed) {
-            VideoFailure(
-                item.name, status.message, { attempt++ }, onClose, Modifier.align(Alignment.Center),
+            PlaybackFailure(
+                title, status.message, "Back", { attempt++ }, onClose,
+                Modifier.align(Alignment.Center),
             )
         } else {
             val visible = showControls || paused || menu != null || jumpTo != null ||
                 status == PlayerStatus.Loading
             if (visible && noSound != null) {
-                Text(
+                Note(
                     "No sound: this TV can't play this file's audio format ($noSound).",
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(40.dp)
-                        .background(Color(0xE6101418), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    color = Color.White,
+                    Modifier.align(Alignment.TopCenter).padding(top = 54.px),
                 )
             }
             if (visible) {
+                val shown = jumpTo ?: position
                 Controls(
-                    title = listOfNotNull(title, item.name).joinToString("  ·  "),
+                    title = title,
+                    place = place,
                     state = when {
                         status == PlayerStatus.Loading -> "Loading…"
                         paused -> "Paused"
+                        duration > 0 -> "Ends at " +
+                            timeOfDay(context, System.currentTimeMillis() + duration - shown)
                         else -> null
                     },
-                    position = jumpTo ?: position,
+                    position = shown,
                     duration = duration,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 ) {
-                    if (menu != null) {
-                        MenuButtons(
-                            hasNext = hasNext,
-                            hasAudio = video?.tracks?.choices(C.TRACK_TYPE_AUDIO).orEmpty().size > 1,
-                            hasSubtitles =
-                                video?.tracks?.choices(C.TRACK_TYPE_TEXT).orEmpty().isNotEmpty(),
-                            onNext = onNext,
-                            onRestart = {
-                                jumpTo = 0
-                                menu = null
-                            },
-                            onMenu = { menu = it },
-                        )
-                    }
+                    val tracks = video?.tracks
+                    MenuButtons(
+                        open = menu != null,
+                        hasNext = hasNext,
+                        audio = tracks?.choices(C.TRACK_TYPE_AUDIO).orEmpty()
+                            .takeIf { it.size > 1 },
+                        subtitles = tracks?.choices(C.TRACK_TYPE_TEXT).orEmpty()
+                            .takeIf { it.isNotEmpty() },
+                        onNext = onNext,
+                        onRestart = {
+                            jumpTo = 0
+                            menu = null
+                        },
+                        onMenu = { menu = it },
+                    )
                 }
             }
             val type = when (menu) {
@@ -292,6 +295,7 @@ fun VideoScreen(
 @Composable
 private fun Controls(
     title: String,
+    place: String?,
     state: String?,
     position: Long,
     duration: Long,
@@ -301,49 +305,74 @@ private fun Controls(
     Column(
         modifier
             .fillMaxWidth()
-            .background(Color(0xCC101418))
-            .padding(horizontal = 56.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .background(Palette.Ground)
+            .padding(start = 96.px, end = 96.px, top = 36.px, bottom = 54.px),
+        verticalArrangement = Arrangement.spacedBy(26.px),
     ) {
-        Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge, maxLines = 1)
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .background(Color(0xFF4A5662), RoundedCornerShape(3.dp)),
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(48.px),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            val done = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(done)
-                    .background(Color(0xFF8FD3FF), RoundedCornerShape(3.dp)),
-            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.px)) {
+                if (place != null) Words(place, 30, color = Palette.Quiet)
+                Words(title, 72, weight = 800, family = Condensed, lineHeight = 76f / 72)
+            }
+            if (state != null) Words(state, 30, color = Palette.Quiet)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            if (duration > 0) Text("${clock(position)} / ${clock(duration)}", color = Color.White)
-            if (state != null) Text(state, color = Color.White)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(28.px),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Words(clock(position), 32, weight = 600)
+            ProgressBar(
+                if (duration > 0) position.toFloat() / duration else 0f, 14, Modifier.weight(1f),
+            )
+            if (duration > 0) Words(clock(duration), 32, weight = 600)
         }
         buttons()
     }
 }
 
+/** Always shown with the panel, but the remote only gets to them once the menu is [open]. */
 @Composable
 private fun MenuButtons(
+    open: Boolean,
     hasNext: Boolean,
-    hasAudio: Boolean,
-    hasSubtitles: Boolean,
+    audio: List<TrackChoice>?,
+    subtitles: List<TrackChoice>?,
     onNext: () -> Unit,
     onRestart: () -> Unit,
     onMenu: (Menu) -> Unit,
 ) {
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { first.requestFocus() }
-    Row(Modifier.focusRequester(first), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (hasNext) OutlinedButton(onClick = onNext) { Text("Next episode") }
-        if (hasAudio) OutlinedButton(onClick = { onMenu(Menu.Audio) }) { Text("Audio") }
-        if (hasSubtitles) OutlinedButton(onClick = { onMenu(Menu.Subtitles) }) { Text("Subtitles") }
-        OutlinedButton(onClick = onRestart) { Text("Start over") }
+    LaunchedEffect(open) {
+        if (open) {
+            withFrameNanos { }
+            first.requestFocus()
+        }
+    }
+    val firstButton = Modifier.focusRequester(first)
+    val now = { choices: List<TrackChoice> ->
+        choices.firstOrNull { it.selected }?.let { ": ${it.short}" }.orEmpty()
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(16.px)) {
+        if (hasNext) BigButton("Next episode", onNext, firstButton, open)
+        audio?.let {
+            BigButton(
+                "Audio${now(it)}", { onMenu(Menu.Audio) },
+                if (hasNext) Modifier else firstButton, open,
+            )
+        }
+        subtitles?.let {
+            BigButton(
+                "Subtitles${now(it)}", { onMenu(Menu.Subtitles) },
+                if (hasNext || audio != null) Modifier else firstButton, open,
+            )
+        }
+        BigButton(
+            "Start over", onRestart,
+            if (hasNext || audio != null || subtitles != null) Modifier else firstButton, open,
+        )
     }
 }
 
@@ -355,47 +384,35 @@ private fun TrackList(
 ) {
     val current = remember { FocusRequester() }
     val selected = choices.indexOfFirst { it.selected }.coerceAtLeast(0)
-    LaunchedEffect(Unit) { if (choices.isNotEmpty()) current.requestFocus() }
+    val list = rememberLazyListState(selected)
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        if (choices.isNotEmpty()) current.requestFocus()
+    }
     LazyColumn(
         modifier
-            .padding(40.dp)
-            .width(360.dp)
-            .height(300.dp)
-            .background(Color(0xF0101418), RoundedCornerShape(12.dp))
-            .padding(12.dp),
+            .padding(top = 54.px, end = 96.px)
+            .width(720.px)
+            .heightIn(max = 560.px)
+            .background(Palette.Ground, RoundedCornerShape(20.px))
+            .padding(16.px),
+        state = list,
+        verticalArrangement = Arrangement.spacedBy(6.px),
     ) {
         itemsIndexed(choices) { index, choice ->
-            ListItem(
-                selected = choice.selected,
-                onClick = { onChoice(choice) },
-                headlineContent = { OneLine(choice.label) },
-                trailingContent = if (choice.selected) ({ Text("✓") }) else null,
-                modifier = if (index == selected) Modifier.focusRequester(current) else Modifier,
-            )
-        }
-    }
-}
-
-@Composable
-private fun VideoFailure(
-    name: String,
-    message: String,
-    onRetry: () -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier,
-) {
-    val retry = remember { FocusRequester() }
-    LaunchedEffect(Unit) { retry.requestFocus() }
-    Column(
-        modifier.padding(56.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(name, color = Color.White, style = MaterialTheme.typography.headlineSmall)
-        Text(message, color = Color.White)
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Button(onClick = onRetry, Modifier.focusRequester(retry)) { Text("Try again") }
-            OutlinedButton(onClick = onClose) { Text("Back") }
+            Pressable(
+                { onChoice(choice) },
+                (if (index == selected) Modifier.focusRequester(current) else Modifier)
+                    .fillMaxWidth()
+                    .height(76.px),
+                current = choice.selected,
+            ) { focused ->
+                Words(
+                    choice.label, 32, Modifier.padding(horizontal = 24.px),
+                    if (choice.selected) Palette.text(focused) else Palette.quiet(focused),
+                    if (choice.selected) 700 else 500,
+                )
+            }
         }
     }
 }
