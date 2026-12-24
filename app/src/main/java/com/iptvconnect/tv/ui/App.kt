@@ -27,7 +27,11 @@ fun App(model: AppViewModel) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             shape = RectangleShape,
-            colors = SurfaceDefaults.colors(containerColor = Color(0xFF101418)),
+            // Without a content colour, text on a custom background falls back to black.
+            colors = SurfaceDefaults.colors(
+                containerColor = Color(0xFF101418),
+                contentColor = Color.White,
+            ),
         ) {
             // Kept here so the lists are where they were when the player closes.
             val categoryList = rememberLazyListState()

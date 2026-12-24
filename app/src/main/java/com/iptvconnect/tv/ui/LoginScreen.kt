@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -86,7 +88,8 @@ fun LoginScreen(
     ) {
         Text("Xtream login", style = MaterialTheme.typography.headlineMedium)
         Field(
-            label = "Server address, for example http://example.com:8080",
+            label = "Server address",
+            hint = "Example: http://example.com:8080",
             value = server,
             onChange = { server = it },
             keyboard = KeyboardType.Uri,
@@ -124,6 +127,7 @@ private fun Field(
     onChange: (String) -> Unit,
     keyboard: KeyboardType,
     modifier: Modifier = Modifier,
+    hint: String? = null,
     hidden: Boolean = false,
     onDone: (() -> Unit)? = null,
 ) {
@@ -132,8 +136,21 @@ private fun Field(
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge)
+    // With the keyboard open there is little room; scroll to the label as well as the field.
+    val whole = remember { BringIntoViewRequester() }
+    LaunchedEffect(focused) { if (focused) whole.bringIntoView() }
+
+    Column(
+        Modifier.bringIntoViewRequester(whole),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        // Always shown above the field, so it stays when the field is focused or filled.
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(label, Modifier.alignByBaseline(), style = MaterialTheme.typography.titleLarge)
+            if (hint != null) {
+                Text(hint, Modifier.alignByBaseline(), style = MaterialTheme.typography.bodyLarge)
+            }
+        }
         BasicTextField(
             value = value,
             onValueChange = onChange,

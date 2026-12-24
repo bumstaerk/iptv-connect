@@ -1,10 +1,13 @@
 package com.iptvconnect.tv.ui
 
 import android.app.Application
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isFocused
@@ -14,7 +17,14 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.iptvconnect.tv.AppViewModel
@@ -28,6 +38,7 @@ import com.iptvconnect.tv.source.SourceException
 import com.iptvconnect.tv.source.Stream
 import com.iptvconnect.tv.source.StreamType
 import com.iptvconnect.tv.xtream.XtreamLogin
+import java.io.File
 import java.time.Duration
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -38,6 +49,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 
 /** Drives the real screens with remote-control keys only, on simulated Android 14. */
@@ -98,7 +110,7 @@ class RemoteControlTest {
     @Test
     fun `typing a login leads to the categories`() {
         launch()
-        val fields = listOf("Server address, for example http://example.com:8080", "Username", "Password")
+        val fields = listOf("Server address", "Username", "Password")
         fields.zip(listOf(login.server, login.username, login.password)).forEach { (label, text) ->
             screen.onNode(hasContentDescription(label)).assertIsFocused().performTextInput(text)
             press(Key.DirectionDown)
@@ -107,6 +119,69 @@ class RemoteControlTest {
         press(Key.DirectionCenter)
         focusIsOn("News")
         assertEquals(login, store.saved)
+    }
+
+    /** Draws the screen for real and compares the brightest and darkest pixel of a text. */
+    private fun assertReadable(text: String) {
+        val pixels = screen.onNodeWithText(text).assertIsDisplayed().captureToImage().toPixelMap()
+        val light = (0 until pixels.width).flatMap { x ->
+            (0 until pixels.height).map { y -> pixels[x, y].luminance() }
+        }
+        val contrast = (light.max() + 0.05f) / (light.min() + 0.05f)
+        assertTrue("'$text' has a contrast of only $contrast", contrast >= 7f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `field labels stay readable when empty, focused and filled`() {
+        launch()
+        // Written to the build folder so the simulated screen can be looked at.
+        val picture = screen.onRoot().captureToImage().asAndroidBitmap()
+        File("build/login-screen.png").outputStream().use {
+            picture.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        val labels = listOf("Server address", "Username", "Password")
+        val all = labels + "Example: http://example.com:8080"
+        all.forEach(::assertReadable)
+        labels.forEach { label ->
+            screen.onNode(hasContentDescription(label)).assertIsFocused().performTextInput("abc")
+            all.forEach(::assertReadable)
+            press(Key.DirectionDown)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `plain messages are readable`() {
+        store.saved = login
+        launch()
+        assertReadable("Choose a category.")
+    }
+
+    @Test
+    fun `the label stays in view when the keyboard leaves little room`() {
+        screen.setContent {
+            Box(Modifier.height(200.dp)) { LoginScreen(null, false, null) {} }
+        }
+        screen.waitForIdle()
+        fun check(label: String) {
+            screen.onNode(hasContentDescription(label)).assertIsFocused()
+            val top = screen.onNodeWithText(label).getUnclippedBoundsInRoot().top
+            val bottom = screen.onNode(hasContentDescription(label)).getUnclippedBoundsInRoot().bottom
+            assertTrue("$label is cut off: $top to $bottom", top >= 0.dp && bottom <= 200.dp)
+        }
+        check("Server address")
+        press(Key.DirectionDown)
+        check("Username")
+        press(Key.DirectionDown)
+        check("Password")
+        press(Key.DirectionDown)
+        press(Key.DirectionUp)
+        check("Password")
+        press(Key.DirectionUp)
+        check("Username")
+        press(Key.DirectionUp)
+        check("Server address")
     }
 
     @Test
