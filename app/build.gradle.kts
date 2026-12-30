@@ -13,14 +13,27 @@ android {
         applicationId = "com.iptvconnect.tv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.5.1"
+    }
+
+    // The published builds are signed with one key, given as Gradle properties: the release
+    // workflow passes them, and its owner has them in ~/.gradle/gradle.properties. Without
+    // them, a build gets this computer's debug key.
+    val signingKeystore = providers.gradleProperty("iptvConnectKeystore").orNull
+    if (signingKeystore != null) {
+        signingConfigs.create("release") {
+            storeFile = file(signingKeystore)
+            storePassword = providers.gradleProperty("iptvConnectStorePassword").get()
+            keyAlias = providers.gradleProperty("iptvConnectKeyAlias").get()
+            keyPassword = providers.gradleProperty("iptvConnectKeyPassword").get()
+        }
     }
 
     buildTypes {
         release {
-            // Sideloaded on the owner's own TV only, so this machine's debug key is enough.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig =
+                signingConfigs.getByName(if (signingKeystore != null) "release" else "debug")
             isMinifyEnabled = false
         }
     }

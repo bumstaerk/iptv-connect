@@ -8,21 +8,16 @@ login: a server address, a username and a password.
 
 ## Get it onto your TV
 
-The app is not in Google Play. You build it on a computer and send it to the TV over your home
+The app is not in Google Play. You download it to a computer and send it to the TV over your home
 network with `adb`. The TV needs Android 8 or newer.
 
-### 1. Build the app
+### 1. Download the app
 
-Needs git, JDK 17 or newer and the Android SDK (platform 37.1, build tools 36.0.0, platform-tools
-for `adb`). Android Studio installs all of it.
+Take the `.apk` file from the [latest release](https://github.com/bumstaerk/iptv-connect/releases/latest).
 
-    git clone https://github.com/bumstaerk/iptv-connect.git
-    cd iptv-connect
-    echo "sdk.dir=/path/to/Android/Sdk" > local.properties
-    ./gradlew :app:assembleRelease
-
-The app is now in `app/build/outputs/apk/release/app-release.apk`. To build a particular version,
-check out its tag first, for example `git checkout v0.5.0`. `git tag` lists them.
+You also need `adb` on the computer. It is in Google's
+[platform-tools](https://developer.android.com/tools/releases/platform-tools), and most Linux
+distributions and Homebrew have it as a package (`android-tools` or `android-platform-tools`).
 
 ### 2. Let the TV accept it
 
@@ -43,35 +38,49 @@ ports:
 
     adb pair <ip:pairing-port>
     adb connect <ip:port>
-    adb install -r app/build/outputs/apk/release/app-release.apk
+    adb install -r iptv-connect-0.5.1.apk
 
 With USB debugging on an older TV, find its IP address under Settings > Network, then accept the
 question that appears on the TV after the first command:
 
     adb connect <ip>:5555
-    adb install -r app/build/outputs/apk/release/app-release.apk
+    adb install -r iptv-connect-0.5.1.apk
 
 IPTV Connect is now among the apps on the TV. Open it and type in the server address, username and
 password from your provider.
 
 ### Updating
 
-    git pull
-    ./gradlew :app:assembleRelease
-    adb install -r app/build/outputs/apk/release/app-release.apk
+Download the newer `.apk` and run the same `adb install -r`. Your login, favourites and watch
+progress are kept.
 
-Your login, favourites and watch progress are kept. The build is signed with the debug key of the
-computer that built it (`~/.android/debug.keystore`), so an update has to be built on the same
-computer. One built elsewhere won't install over it until the app is uninstalled, which also
-removes the login and lists.
+## Build it yourself
 
-## Versions
+Needs git, JDK 17 or newer and the Android SDK (platform 37.1, build tools 36.0.0). Android Studio
+installs all of it.
 
-Each version has a tag, `v0.1.0` and up. The number is `versionName` in `app/build.gradle.kts`.
+    git clone https://github.com/bumstaerk/iptv-connect.git
+    cd iptv-connect
+    echo "sdk.dir=/path/to/Android/Sdk" > local.properties
+    ./gradlew :app:testDebugUnitTest     # tests, no TV needed
+    ./gradlew :app:assembleRelease       # app/build/outputs/apk/release/app-release.apk
 
-## Tests
+Your build is signed with your computer's debug key (`~/.android/debug.keystore`), not the key of
+the published releases. Android won't install one over the other: uninstall the app first, which
+also removes its login and lists.
 
-    ./gradlew :app:testDebugUnitTest     # no TV needed
+## Versions and releases
+
+Each version has a tag, `v0.1.0` and up, and from 0.5.1 a release with the app built by GitHub
+(`.github/workflows/release.yml`). To publish a version, raise `versionCode` and `versionName` in
+`app/build.gradle.kts`, commit, and push a tag with the same number:
+
+    git tag -a v0.5.2 -m "0.5.2: what is new"
+    git push origin main v0.5.2
+
+The workflow runs the tests, builds, signs with the key kept in the repository's secrets and
+attaches the `.apk` to a new release. The key itself is not in the repository. Whoever holds it
+must keep a backup: without it no update can be installed over an earlier release.
 
 ## Layout
 
