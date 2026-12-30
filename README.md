@@ -1,26 +1,77 @@
 # IPTV Connect
 
-A personal IPTV app for Google TV. Log in with an Xtream account and watch live channels, films and
-TV shows. It is sideloaded with adb, not published.
+An IPTV app for Google TV and Android TV. Log in with an Xtream account and watch live channels,
+films and TV shows, with search, favourites and a programme guide.
 
-## Build
+The app has no channels of its own. You need an account with an IPTV provider that offers Xtream
+login: a server address, a username and a password.
 
-Needs JDK 17 or newer and the Android SDK (platform 37.1, build tools 36.0.0). Put the SDK path in
-`local.properties` as `sdk.dir=...` and point `JAVA_HOME` at the JDK.
+## Get it onto your TV
 
-    ./gradlew :app:testDebugUnitTest     # tests, no TV needed
-    ./gradlew :app:assembleRelease       # app/build/outputs/apk/release/app-release.apk
+The app is not in Google Play. You build it on a computer and send it to the TV over your home
+network with `adb`. The TV needs Android 8 or newer.
 
-The release build is signed with this computer's debug key (`~/.android/debug.keystore`). An update
-signed by another computer won't install over it.
+### 1. Build the app
 
-## Install on the TV
+Needs git, JDK 17 or newer and the Android SDK (platform 37.1, build tools 36.0.0, platform-tools
+for `adb`). Android Studio installs all of it.
 
-On the TV: Developer options > Wireless debugging > Pair device with pairing code.
+    git clone https://github.com/bumstaerk/iptv-connect.git
+    cd iptv-connect
+    echo "sdk.dir=/path/to/Android/Sdk" > local.properties
+    ./gradlew :app:assembleRelease
+
+The app is now in `app/build/outputs/apk/release/app-release.apk`. To build a particular version,
+check out its tag first, for example `git checkout v0.5.0`. `git tag` lists them.
+
+### 2. Let the TV accept it
+
+On the TV:
+
+1. Open Settings > System > About and press OK on "Android TV OS build" seven times, until it says
+   you are a developer.
+2. Open Settings > System > Developer options and turn on "Wireless debugging" (Android 11 and
+   newer) or "USB debugging" (older).
+
+### 3. Send it to the TV
+
+The computer and the TV must be on the same network.
+
+With wireless debugging, choose "Pair device with pairing code" on the TV. It shows an address and
+a code. The pairing address and the address on the main wireless debugging page have different
+ports:
 
     adb pair <ip:pairing-port>
     adb connect <ip:port>
     adb install -r app/build/outputs/apk/release/app-release.apk
+
+With USB debugging on an older TV, find its IP address under Settings > Network, then accept the
+question that appears on the TV after the first command:
+
+    adb connect <ip>:5555
+    adb install -r app/build/outputs/apk/release/app-release.apk
+
+IPTV Connect is now among the apps on the TV. Open it and type in the server address, username and
+password from your provider.
+
+### Updating
+
+    git pull
+    ./gradlew :app:assembleRelease
+    adb install -r app/build/outputs/apk/release/app-release.apk
+
+Your login, favourites and watch progress are kept. The build is signed with the debug key of the
+computer that built it (`~/.android/debug.keystore`), so an update has to be built on the same
+computer. One built elsewhere won't install over it until the app is uninstalled, which also
+removes the login and lists.
+
+## Versions
+
+Each version has a tag, `v0.1.0` and up. The number is `versionName` in `app/build.gradle.kts`.
+
+## Tests
+
+    ./gradlew :app:testDebugUnitTest     # no TV needed
 
 ## Layout
 
