@@ -17,9 +17,8 @@ android {
         versionName = "0.5.1"
     }
 
-    // The published builds are signed with one key, given as Gradle properties: the release
-    // workflow passes them, and its owner has them in ~/.gradle/gradle.properties. Without
-    // them, a build gets this computer's debug key.
+    // The published builds are signed with one key, given as Gradle properties by the release
+    // workflow. Without them, a build gets this computer's debug key.
     val signingKeystore = providers.gradleProperty("iptvConnectKeystore").orNull
     if (signingKeystore != null) {
         signingConfigs.create("release") {
